@@ -1003,6 +1003,12 @@ async function checkForUpdate() {
   } catch { /* offline: try again later */ }
 }
 function initUpdates() {
+  $$('.appver').forEach((el) => (el.textContent = APP_VERSION));
+  $('#checkUpdate').onclick = async () => {
+    app.updateDismissed = false;
+    await checkForUpdate();
+    if ($('#updateBar').classList.contains('hidden')) toast(`You have the latest version (${APP_VERSION}).`);
+  };
   $('#updateReload').onclick = () => {
     const inOnline = app.mode === 'host' || app.mode === 'client';
     if (inOnline && app.view?.phase !== 'lobby' && !$('#updateReload').dataset.armed) {
