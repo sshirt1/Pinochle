@@ -1,53 +1,106 @@
-// Player accounts and lifetime stats (talks to the Worker in api/).
-import { API_BASE } from './config.js';
+// Player accounts and lifetime stats, stored in the game's own Supabase project.
+// People sign in with just a name and a PIN: behind the scenes the name becomes a
+// pretend email address (no email is ever sent), like the family's other apps do.
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const KEY = 'pinochle.account';
+const EMAIL_DOMAIN = 'players.clabyosh-pinochle.app';
+
+const configured = !/PASTE_/.test(SUPABASE_URL + SUPABASE_KEY) && !!window.supabase;
+const sb = configured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, storageKey: 'pinochle-auth' },
+}) : null;
 
 export const account = {
-  user: null, token: null,
-  load() {
-    try { const a = JSON.parse(localStorage.getItem(KEY) || 'null'); if (a) { this.user = a.user; this.token = a.token; } } catch { /* */ }
-  },
-  save() { try { localStorage.setItem(KEY, JSON.stringify({ user: this.user, token: this.token })); } catch { /* */ } },
-  clear() { this.user = null; this.token = null; try { localStorage.removeItem(KEY); } catch { /* */ } },
-  get enabled() { return !API_BASE.startsWith('REPLACE'); },
+  user: null, // { id, name }
+  load() { try { this.user = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { /* */ } },
+  save() { try { localStorage.setItem(KEY, JSON.stringify(this.user)); } catch { /* */ } },
+  clear() { this.user = null; try { localStorage.removeItem(KEY); } catch { /* */ } },
+  get enabled() { return configured; },
 };
 account.load();
 
-async function call(path, { method = 'GET', body, auth = false } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (auth && account.token) headers.Authorization = 'Bearer ' + account.token;
-  let res;
-  try {
-    res = await fetch(API_BASE + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
-  } catch {
-    throw new Error('Could not reach the stats server. Check your connection.');
+function emailFor(name) {
+  const n = String(name || '').trim().toLowerCase();
+  let slug = n.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  if (slug.length < 2 || slug !== n.replace(/\s+/g, '-')) {
+    // names with other characters: encode them so every name maps to its own address
+    slug = 'u' + [...new TextEncoder().encode(n)].map((b) => b.toString(16).padStart(2, '0')).join('');
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Server error (${res.status})`);
+  return `${slug}@${EMAIL_DOMAIN}`;
+}
+// Supabase needs 6+ characters; a short PIN is padded the same way every time.
+const passwordFor = (pin) => `clabyosh-${pin}`;
+const cleanName = (n) => String(n || '').trim().replace(/\s+/g, ' ');
+
+function friendly(error) {
+  const m = error?.message || String(error);
+  if (/already registered|already exists/i.test(m)) return 'That name is taken. Sign in instead, or pick another name.';
+  if (/invalid login credentials/i.test(m)) return 'Name or PIN is wrong.';
+  if (/failed to fetch|network/i.test(m)) return 'Could not reach the stats server. Check your connection.';
+  if (/rate limit/i.test(m)) return 'Too many tries — wait a minute and try again.';
+  return m;
+}
+
+async function rpc(fn, args) {
+  const { data, error } = await sb.rpc(fn, args);
+  if (error) throw new Error(friendly(error));
   return data;
 }
 
-export async function signIn(name, pin, create) {
-  const d = await call(create ? '/api/register' : '/api/login', { method: 'POST', body: { name, pin } });
-  account.user = d.user; account.token = d.token; account.save();
-  return d.user;
+async function loadProfile(userId, fallbackName) {
+  const { data } = await sb.from('pinochle_players').select('id, name').eq('id', userId).maybeSingle();
+  if (data) return data;
+  if (fallbackName) return rpc('pinochle_set_name', { p_name: fallbackName });
+  return null;
 }
+
+export async function signIn(rawName, pin, create) {
+  if (!sb) throw new Error('Accounts are not set up yet.');
+  const name = cleanName(rawName);
+  if (name.length < 2 || name.length > 20) throw new Error('Name must be 2–20 characters.');
+  if (!pin || String(pin).length < 4) throw new Error('PIN must be at least 4 characters.');
+  const email = emailFor(name), password = passwordFor(pin);
+  let userId;
+  if (create) {
+    const { data, error } = await sb.auth.signUp({ email, password });
+    if (error) throw new Error(friendly(error));
+    if (!data.session) throw new Error('Account created, but the project asks for email confirmation. In Supabase, turn off Authentication → Sign In / Providers → Email → "Confirm email", then sign in.');
+    if (data.user?.identities && data.user.identities.length === 0) throw new Error('That name is taken. Sign in instead, or pick another name.');
+    userId = data.user.id;
+    try {
+      account.user = await rpc('pinochle_set_name', { p_name: name });
+    } catch (e) { await sb.auth.signOut(); throw e; }
+  } else {
+    const { data, error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) throw new Error(friendly(error));
+    userId = data.user.id;
+    account.user = await loadProfile(userId, name);
+  }
+  account.user = { id: account.user.id, name: account.user.name };
+  account.save();
+  return account.user;
+}
+
 export async function signOut() {
-  try { await call('/api/logout', { method: 'POST', auth: true }); } catch { /* */ }
+  try { await sb?.auth.signOut(); } catch { /* */ }
   account.clear();
 }
+
 export async function verify() {
-  if (!account.token || !account.enabled) return;
-  try { const d = await call('/api/me', { auth: true }); account.user = d.user; account.save(); } catch (e) {
-    if (/Not signed in/.test(e.message)) account.clear();
-  }
+  if (!sb) return;
+  const { data } = await sb.auth.getSession();
+  if (!data.session) { account.clear(); return; }
+  try {
+    const p = await loadProfile(data.session.user.id, account.user?.name);
+    if (p) { account.user = { id: p.id, name: p.name }; account.save(); }
+  } catch { /* offline: keep the cached profile */ }
 }
 
 // Report a finished game once (any signed-in player at the table may report; the server ignores duplicates).
 export async function reportGame(v, mode) {
-  if (!account.enabled || !account.user || !v.gameOver || !v.gameId) return;
+  if (!sb || !account.user || !v.gameOver || !v.gameId) return;
   if (!v.seats.some((s) => s.userId === account.user.id)) return;
   const doneKey = 'pinochle.reported';
   let done = [];
@@ -60,7 +113,7 @@ export async function reportGame(v, mode) {
     rounds: v.history.map((r) => ({ dealer: r.dealer, bidder: r.bidder, bid: r.bid, trump: r.trump, made: r.made, forced: r.forced, meld: r.meldCounted || r.meld, cardPts: r.cardPts, gained: r.gained })),
   };
   try {
-    await call('/api/games', { method: 'POST', auth: true, body: { game } });
+    await rpc('pinochle_report_game', { g: game });
     done.push(v.gameId);
     try { localStorage.setItem(doneKey, JSON.stringify(done.slice(-50))); } catch { /* */ }
     return true;
@@ -84,7 +137,8 @@ function recordBar(wins, games) {
 export async function renderStats(el, userId) {
   el.innerHTML = '<p class="muted">Loading…</p>';
   try {
-    const [d, lb] = await Promise.all([userId ? call(`/api/stats/${userId}`) : null, call('/api/leaderboard')]);
+    const [d, players] = await Promise.all([userId ? rpc('pinochle_stats', { p: userId }) : null, rpc('pinochle_leaderboard')]);
+    const lb = { players: players || [] };
     let html = '';
     if (d) {
       const s = d.summary;
@@ -94,9 +148,9 @@ export async function renderStats(el, userId) {
       html += `<div class="statgrid">
         <div class="stat"><b>${s.wins}–${s.losses}</b><span>record (${pctTxt(s.winPct)})</span></div>
         <div class="stat"><b>${s.onlineWins}–${s.onlineGames - s.onlineWins}</b><span>with real people</span></div>
-        <div class="stat"><b>${money(s.money)}</b><span>money</span></div>
+        <div class="stat"><b>${money(Number(s.money))}</b><span>money</span></div>
         <div class="stat"><b>${pctTxt(s.bidMakePct)}</b><span>bids made (${s.bidsMade}/${s.bids})</span></div>
-        <div class="stat"><b>${s.avgBid ?? '—'}</b><span>average winning bid</span></div>
+        <div class="stat"><b>${s.avgBid ?? '—'}</b><span>average bid when you took it</span></div>
         <div class="stat"><b>${s.bestBid ?? '—'}</b><span>biggest bid made</span></div>
         <div class="stat"><b>${s.opponentsSetBait}</b><span>times set opponents bait</span></div>
         <div class="stat"><b>${s.forced170}</b><span>stuck at 170 as dealer</span></div>
@@ -123,10 +177,10 @@ export async function renderStats(el, userId) {
       }
     }
     html += '<h4>Everyone</h4><table class="scoretable"><tr><th style="text-align:left">Player</th><th>W–L</th><th>Win %</th><th>Bids made</th><th>Money</th></tr>';
-    html += lb.players.map((p) => `<tr><td style="text-align:left"><a href="#" data-player="${p.id}">${esc(p.name)}</a></td><td>${p.wins}–${p.losses}</td><td>${pctTxt(p.winPct)}</td><td>${pctTxt(p.bidMakePct)}</td><td>${money(p.money)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No players yet.</td></tr>';
+    html += lb.players.map((p) => `<tr><td style="text-align:left"><a href="#" data-player="${p.id}">${esc(p.name)}</a></td><td>${p.wins}–${p.losses}</td><td>${pctTxt(p.winPct)}</td><td>${pctTxt(p.bidMakePct)}</td><td>${money(Number(p.money))}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No players yet.</td></tr>';
     html += '</table>';
     el.innerHTML = html;
-    el.querySelectorAll('[data-player]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); renderStats(el, Number(a.dataset.player)); }));
+    el.querySelectorAll('[data-player]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); renderStats(el, a.dataset.player); }));
   } catch (e) {
     el.innerHTML = `<p class="msg">${esc(e.message)}</p>`;
   }

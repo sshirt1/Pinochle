@@ -106,7 +106,7 @@ async function startHost() {
 function hostOnJoin(conn, msg) {
   const g = app.host;
   const name = String(msg.name || 'Player').slice(0, 16);
-  const userId = Number(msg.userId) > 0 ? Number(msg.userId) : null;
+  const userId = typeof msg.userId === 'string' && /^[0-9a-f-]{36}$/i.test(msg.userId) ? msg.userId : null;
   let seat = g.seatOfToken(msg.token);
   if (seat >= 0) {
     g.setSeat(seat, { connected: true, name, userId: userId || g.s.seats[seat].userId || null });

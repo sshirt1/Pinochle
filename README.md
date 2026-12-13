@@ -54,6 +54,35 @@ Video and audio also go directly between players.
 - A new person can join mid-game by taking over a computer player's seat.
 - Each player only receives their own cards, so other hands can't be read from the browser.
 
+## Accounts & stats (Supabase)
+
+Players can sign in with just a **name and a PIN**. The game then records every finished
+game for them, solo or online, and shows:
+
+- their overall record, record with real people, and money won or lost
+- how often they make their bids, their biggest bid, and how often they set opponents bait
+- their **record with each partner**, and their record against each other person
+- recent games, a win-% trend, and a table of everyone
+
+The data lives in the game's **own** Supabase project, separate from the family's other apps.
+
+**One-time setup:**
+1. At https://supabase.com/dashboard, create a new project (any name, e.g. `pinochle`).
+   - The free plan allows two active projects. If it refuses, pause an unused one or create a new organization.
+2. In the project, open **SQL Editor → New query**, paste all of [`supabase/pinochle.sql`](supabase/pinochle.sql), and click **Run**.
+3. Open **Authentication → Sign In / Providers → Email** and turn **off** "Confirm email".
+   Names become pretend email addresses, so no email can ever be confirmed.
+4. Open **Project Settings → API** (or the **Connect** button). Copy the **Project URL** and the **publishable key** into [`js/config.js`](js/config.js).
+   - Both values are meant to be public.
+   - Never use the `service_role` / secret key.
+
+Until `js/config.js` is filled in, the game works as before, just without accounts.
+
+**Security:**
+- The tables can only be written through the database functions in `pinochle.sql`.
+- A game can only be recorded by a signed-in player who sat at that table.
+- Each game is recorded once.
+
 ## Code layout
 
 | File | What it does |
@@ -66,6 +95,9 @@ Video and audio also go directly between players.
 | `js/game.js` | Game state machine (runs on the host) |
 | `js/net.js` | PeerJS host and client |
 | `js/media.js` | Camera and mic mesh |
+| `js/account.js` | Sign-in, game reporting, stats screen |
+| `js/config.js` | Supabase project URL + publishable key |
+| `supabase/pinochle.sql` | Tables, security rules and stats functions |
 | `js/main.js` | UI |
 
 ## House rules (confirmed)
