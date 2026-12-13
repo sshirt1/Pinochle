@@ -8,7 +8,7 @@
 <meta name="claude:search" content="A four-player partnership pinochle card game played on a green felt table, against computer players or friends online. Players bid once around with the dealer last, name trump, show meld and play twelve tricks. A side panel suggests bids using family bidding conventions and highlights the meld in your hand.">
 <link rel="icon" type="image/svg+xml" href="img/logo.svg">
 <link rel="apple-touch-icon" href="img/logo-180.png">
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=2026-12-13c">
 </head>
 <body>
 
@@ -158,12 +158,12 @@
   <h3>Menu</h3>
   <div class="menu-list">
     <button class="btn" data-open="rulesDlg">How to play &amp; house rules</button>
-    <button class="btn" id="lastTrickBtn">Show last trick</button>
-    <button class="btn host-only" id="newGameBtn">Restart game (new deal, scores reset)</button>
+    <button class="btn host-only" id="newGameBtn">Restart match (back to game 1, scores reset)</button>
     <button class="btn" id="statsBtnMenu">Player stats</button>
     <button class="btn danger" id="quitBtn">Leave game</button>
   </div>
   <form method="dialog"><button class="btn">Close</button></form>
+  <p class="muted version">Version 2026-12-13c</p>
 </dialog>
 
 <dialog id="signDlg">
@@ -222,14 +222,16 @@
     <li>Bidding team scores meld + cards if that reaches the bid; otherwise they go <b>bait</b> and score 0.</li>
     <li>Defenders score their meld + cards.</li>
     <li>A team must win <b>at least one trick</b> to keep its meld.</li>
-    <li>Scores are kept in tens: each round's points are divided by 10 and rounded down (257 → 25). First team to <b>100</b> wins. The bidding team counts first ("bidders out").</li>
-    <li>Money: $1.50 each to the winners, +$0.50 for a made 350 (+$0.50 per 50 above), +$1.00 for each time they set their opponents bait.</li>
+    <li>Scores are kept in tens: each hand's points are divided by 10 and rounded to the nearest ten (357 → 36, 254 → 25). The bid is checked on the exact count first: a team that bid 250 and has 247 goes bait, even though 247 would round to 25.</li>
+    <li>A game is to <b>100</b>. The bidding team counts first ("bidders out").</li>
+    <li>A match is <b>two games</b>. Money only changes hands if the same team wins both games; if each team wins one, it's a wash.</li>
+    <li>Money for a two-game win: for each game, $1.50 each to the winners, +$0.50 for a made 350 (+$0.50 per 50 above), +$1.00 for each time they set their opponents bait.</li>
   </ul>
   <form method="dialog"><button class="btn primary">Got it</button></form>
 </dialog>
 
 <script src="vendor/peerjs.min.js"></script>
 <script src="vendor/supabase.js"></script>
-<script type="module" src="js/main.js"></script>
+<script type="module" src="js/main.js?v=2026-12-13c"></script>
 </body>
 </html>

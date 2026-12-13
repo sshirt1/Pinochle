@@ -300,3 +300,11 @@ dialog form { text-align: right; margin-top: 10px; }
 .wname { font-size: .7em; color: #fff; text-align: center; line-height: 1.1; word-break: break-word; text-shadow: 0 1px 2px #000; }
 .lobby-w .wname { color: #333; text-shadow: none; }
 .wtile .avatar.wav.has-video { width: 64px; height: 48px; border-radius: 10px; }
+
+/* ---------- two-game match ---------- */
+.serieschip { background: var(--gold); color: #000; font-weight: 800; border-radius: 8px; padding: 1px 7px; font-size: .9em; white-space: nowrap; }
+.roundinfo .t0 { color: #8ec5ff; } .roundinfo .t1 { color: #ffb38a; }
+.seriesline { margin: 0 0 8px; }
+.menu-list + form + .version, dialog .version { font-size: .75em; text-align: center; margin: 8px 0 0; }
+.lasttrick-btn:disabled { opacity: .45; cursor: default; }
+.small { font-size: .85em; }

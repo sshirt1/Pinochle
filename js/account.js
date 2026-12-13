@@ -108,7 +108,7 @@ export async function reportGame(v, mode) {
   if (done.includes(v.gameId)) return;
   const game = {
     id: v.gameId, mode, target: v.settings.target, startedAt: v.startedAt,
-    winnerTeam: v.gameOver.winner, scores: v.scores, perPlayer: v.gameOver.perPlayer,
+    winnerTeam: v.gameOver.winner, scores: v.scores, perPlayer: v.gameOver.paid ?? v.gameOver.perPlayer,
     players: v.seats.map((s) => ({ userId: s.userId || null, name: s.name.replace(' 🤖', ''), isBot: s.type === 'bot' })),
     rounds: v.history.map((r) => ({ dealer: r.dealer, bidder: r.bidder, bid: r.bid, trump: r.trump, made: r.made, forced: r.forced, meld: r.meldCounted || r.meld, cardPts: r.cardPts, gained: r.gained })),
   };

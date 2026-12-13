@@ -4,8 +4,8 @@ import { suitOf, rankOf, pointsOf, teamOf, LAST_TRICK_BONUS } from './cards.js';
 export const MIN_BID = 150;
 export const BID_STEP = 10;
 export const FORCED_DEALER_BID = 170;
-// Scores are kept the family way: each round's points are divided by 10 and rounded DOWN
-// (e.g. 257 points scores 25), and the game is played to 100.
+// Scores are kept the family way, in tens: each hand's points are divided by 10 and rounded
+// to the nearest ten (357 → 36). A game is played to 100, and a match is two games.
 export const SCORE_DIVISOR = 10;
 export const GAME_TARGET = 100;
 
@@ -61,6 +61,8 @@ export function minNextBid(highBid) {
 
 // Round scoring. meld[team], cardPts[team] include the last-trick bonus.
 // A team must win at least one trick to keep its meld (tricks[team] = tricks won).
+export const toTens = (pts) => Math.round(pts / SCORE_DIVISOR);
+
 export function scoreRound({ bidTeam, bid, meld, cardPts, tricks = [1, 1] }) {
   meld = meld.map((m, t) => (tricks[t] > 0 ? m : 0));
   const made = meld[bidTeam] + cardPts[bidTeam] >= bid;
@@ -70,7 +72,9 @@ export function scoreRound({ bidTeam, bid, meld, cardPts, tricks = [1, 1] }) {
     else gained[t] = meld[t] + cardPts[t];
   }
   const raw = gained.slice();
-  return { made, raw, gained: raw.map((g) => Math.floor(g / SCORE_DIVISOR)), meldCounted: meld };
+  // Scores are kept in tens, rounded to the nearest ten (357 → 36). Making the bid is decided
+  // on the exact count above, so rounding up never turns a miss into a make.
+  return { made, raw, gained: raw.map(toTens), meldCounted: meld };
 }
 
 // Bidding team counts first ("Bidders Out").
@@ -79,6 +83,15 @@ export function checkWinner(scores, bidTeam, target = GAME_TARGET) {
   const other = 1 - bidTeam;
   if (scores[other] >= target) return other;
   return null;
+}
+
+// A match is two games to 100. Money only changes hands when one team wins both games;
+// a 1–1 split is a wash.
+export const SERIES_GAMES = 2;
+export function seriesOutcome(results) {
+  if (results.length < SERIES_GAMES) return null;
+  const sweep = results.every((r) => r.winner === results[0].winner);
+  return { sweep, winner: sweep ? results[0].winner : null, perPlayer: sweep ? results.reduce((a, r) => a + r.perPlayer, 0) : 0 };
 }
 
 // Money: base $1.50 each; bonuses only collected by the team that wins the game.

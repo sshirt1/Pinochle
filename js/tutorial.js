@@ -2,7 +2,7 @@
 import { SUIT_SYMBOLS, SUIT_NAMES, suitOf, rankOf, pointsOf, cardLabel, teamOf, partnerOf, RA } from './cards.js';
 import { calcMeld } from './meld.js';
 import { suggestBid, evaluateHand } from './advisor.js';
-import { trickWinnerIndex, SCORE_DIVISOR } from './rules.js';
+import { trickWinnerIndex } from './rules.js';
 import { botPlay } from './bot.js';
 
 export const TUTORIAL_SEED = 106; // South holds a pinochle, a marriage and a royal marriage in hearts
@@ -31,7 +31,8 @@ function introPages(v, me) {
     {
       title: 'Welcome to a practice hand',
       body: `<p>You are <b>South</b>, at the bottom. Your partner is <b>${nm(partnerOf(me))}</b>, sitting across from you at the top. ${nm((me + 1) % 4)} and ${nm((me + 3) % 4)}, on the sides, are the other team.</p>
-        <p>One hand has three parts: <b>bid</b>, <b>meld</b>, then <b>play 12 tricks</b>. Points are counted, divided by 10 and rounded down, and the first team to <b>100</b> wins the game.</p>`,
+        <p>One hand has three parts: <b>bid</b>, <b>meld</b>, then <b>play 12 tricks</b>. Scores are kept in tens: each hand's points are divided by 10 and rounded to the nearest ten. The first team to <b>100</b> wins the game.</p>
+        <p>You play a <b>match of two games</b>. Money only changes hands if the same team wins both games; if each team wins one, it's a wash.</p>`,
     },
     {
       title: 'Your cards',
@@ -160,8 +161,9 @@ export function coach(v, t, s) {
       inline: true,
       title: 'How the hand was scored',
       body: `<p>${r.made ? 'The bidding team made the bid, so both teams score their meld plus their card points.' : 'The bidding team went bait: they lose the bid, and the other team still scores its points.'}</p>
-        <p>Your team had <b>${r.raw[mt]}</b> points. Divided by ${SCORE_DIVISOR} and rounded down, that's <b>${r.gained[mt] >= 0 ? '+' : ''}${r.gained[mt]}</b> toward the 100 needed to win.</p>
-        <p>That's a whole hand. A real game is just more hands, with the deal moving to the left each time.</p>`,
+        <p>Whether a bid is made is checked on the exact count: ${r.made ? `you needed ${r.bid} and had ${r.raw[r.bidTeam]}` : `${r.bid} was needed`}. Rounding never makes a bid.</p>
+        <p>Then scores are kept in tens. Your team had <b>${r.raw[mt]}</b> points, which rounds to <b>+${r.gained[mt]}</b> toward the 100 needed to win the game.</p>
+        <p>That's a whole hand. A game is more hands, with the deal moving to the left each time, and a match is two games: the money only changes hands if one team wins both.</p>`,
     };
   }
   return null;

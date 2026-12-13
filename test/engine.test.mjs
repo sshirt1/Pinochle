@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeCard as M, SPADES as S, HEARTS as H, CLUBS as C, DIAMONDS as D, R9, RJ, RQ, RK, R10, RA } from '../js/cards.js';
 import { calcMeld, contribution } from '../js/meld.js';
-import { legalCards, trickWinnerIndex, scoreRound, checkWinner, bidBonus } from '../js/rules.js';
+import { legalCards, trickWinnerIndex, scoreRound, checkWinner, bidBonus, seriesOutcome } from '../js/rules.js';
 import { suggestBid } from '../js/advisor.js';
 import { GameHost } from '../js/game.js';
 
@@ -48,10 +48,34 @@ test('legal: already trumped -> any of led suit', () => {
   const trick = [{seat:0,card:M(C,R10)},{seat:1,card:M(S,R9)}];
   assert.deepEqual(legalCards(hand, trick, S).sort(), hand.slice().sort());
 });
-test('round points are divided by 10 and rounded down', () => {
+test('round points are kept in tens, rounded to the nearest ten', () => {
   const r = scoreRound({ bidTeam: 1, bid: 200, meld: [40, 60], cardPts: [97, 153], tricks: [4, 8] });
   assert.deepEqual(r.raw, [137, 213]);
-  assert.deepEqual(r.gained, [13, 21]);
+  assert.deepEqual(r.gained, [14, 21]);
+});
+test('rounding never makes a bid: 247 on a 250 bid is bait', () => {
+  const r = scoreRound({ bidTeam: 0, bid: 250, meld: [100, 0], cardPts: [147, 103], tricks: [8, 4] });
+  assert.equal(r.made, false);
+  assert.deepEqual(r.gained, [0, 10]);
+  const ok = scoreRound({ bidTeam: 0, bid: 250, meld: [100, 0], cardPts: [150, 100], tricks: [8, 4] });
+  assert.equal(ok.made, true);
+  assert.deepEqual(ok.gained, [25, 10]);
+});
+test('match: money only when one team wins both games', () => {
+  assert.equal(seriesOutcome([{ winner: 0, perPlayer: 1.5 }]), null);
+  assert.deepEqual(seriesOutcome([{ winner: 0, perPlayer: 1.5 }, { winner: 0, perPlayer: 2.5 }]), { sweep: true, winner: 0, perPlayer: 4 });
+  assert.deepEqual(seriesOutcome([{ winner: 0, perPlayer: 2.5 }, { winner: 1, perPlayer: 1.5 }]), { sweep: false, winner: null, perPlayer: 0 });
+});
+test('match: game 2 starts from 0-0 and the deal moves left', () => {
+  const g = new GameHost({ delays: { bot: 1e9, trick: 1e9 } });
+  g.fillBots(); g.start(); g.stop();
+  g.s.phase = 'gameOver'; g.s.scores = [104, 60]; g.s.series.results.push({ winner: 0, perPlayer: 1.5, scores: [104, 60] });
+  const d = g.s.dealer;
+  assert.equal(g.nextGame().ok, true); g.stop();
+  assert.equal(g.s.series.game, 2);
+  assert.deepEqual(g.s.scores, [0, 0]);
+  assert.equal(g.s.dealer, (d + 1) % 4);
+  assert.equal(g.nextGame().ok, false);
 });
 test('scoring and bidders out', () => {
   const s0 = scoreRound({bidTeam:0,bid:250,meld:[100,40],cardPts:[140,110]}); assert.equal(s0.made, false); assert.deepEqual(s0.gained, [0,15]);

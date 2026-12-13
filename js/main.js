@@ -489,9 +489,19 @@ function renderLobby(v) {
 
 function showLobbyMsg(m) { $('#lobbyMsg').textContent = m; }
 
+// "Game 1 of 2", or "Game 2 of 2 · Alice & Bob won game 1"
+function seriesLabel(v, long = false) {
+  const sr = v.series;
+  if (!sr) return '';
+  let txt = `<span class="serieschip">Game ${sr.game} of 2</span>`;
+  const g1 = sr.results[0];
+  if (sr.game === 2 && g1) txt += ` ${long ? '' : '· '}<span class="t${g1.winner}">${esc(teamLabel(v, g1.winner))}</span> won game 1${long ? ` (${g1.scores[g1.winner]}–${g1.scores[1 - g1.winner]}${g1.scores[g1.winner] < g1.scores[1 - g1.winner] ? ', bidders out' : ''})` : ''}`;
+  return txt;
+}
+
 function renderTop(v) {
   $('#scoreBox').innerHTML = [0, 1].map((t) => `<div class="sc" style="border-color:var(--t${t})" title="${esc(teamLabel(v, t))}">${isWatching() ? `Team ${t + 1}` : t === teamOf(app.seat) ? 'Us' : 'Them'}<b>${v.scores[t]}</b></div>`).join('');
-  let info = `Round ${v.round} · Dealer: <b>${esc(seatName(v, v.dealer))}</b>`;
+  let info = `${seriesLabel(v)} · Hand ${v.round} · Dealer: <b>${esc(seatName(v, v.dealer))}</b>`;
   if (v.highBid && v.phase !== 'bidding') info += ` · Bid <b>${v.highBid}</b> by ${esc(seatName(v, v.highSeat))}`;
   if (v.trump !== null && v.trump !== undefined) info += ` · Trump <span class="trumpbig ${isRed(v.trump) ? 'red' : ''}" style="${isRed(v.trump) ? 'color:#ff8a80' : ''}">${SUIT_SYMBOLS[v.trump]}</span>`;
   $('#roundInfo').innerHTML = info;
@@ -552,7 +562,9 @@ function renderTrick(v) {
   const lt = v.lastTrick;
   const canShowLast = v.phase === 'play' && lt && lt.cards && v.trick.length < 4;
   if (!canShowLast) app.showLast = false;
-  $('#lastTrickToggle').classList.toggle('hidden', !canShowLast);
+  $('#lastTrickToggle').classList.toggle('hidden', v.phase !== 'play');
+  $('#lastTrickToggle').disabled = !canShowLast;
+  $('#lastTrickToggle').title = canShowLast ? 'Show the cards of the last trick' : 'No trick has been taken yet';
   $('#lastTrickToggle').classList.toggle('on', !!app.showLast);
   $('#lastTrickToggle').textContent = app.showLast ? '✕ Back to this trick' : '↺ Last trick';
   $('#trick').classList.toggle('showing-last', !!app.showLast);
@@ -560,7 +572,7 @@ function renderTrick(v) {
   if (app.showLast) {
     trick = lt.cards;
     winner = lt.winner;
-    $('#lastTrickTag').textContent = `Last trick: ${seatName(v, lt.winner)} took it · ${lt.points} pts${lt.shtuch ? ' + 10 shtuch' : ''}`;
+    $('#lastTrickTag').textContent = `Last trick: ${seatName(v, lt.winner)} took it`;
   }
   if (trick.length === 4 && !app.showLast) {
     // find winner for highlight
@@ -753,12 +765,13 @@ function renderHelper(v) {
 }
 
 function renderScores(v) {
-  let html = `<table class="scoretable"><tr><th>#</th><th>Bid</th><th class="t0">${esc(teamLabel(v, 0))}</th><th class="t1">${esc(teamLabel(v, 1))}</th></tr>`;
+  let html = v.series ? `<p class="seriesline">${seriesLabel(v, true)}</p>` : '';
+  html += `<table class="scoretable"><tr><th>#</th><th>Bid</th><th class="t0">${esc(teamLabel(v, 0))}</th><th class="t1">${esc(teamLabel(v, 1))}</th></tr>`;
   v.history.forEach((r, i) => {
     html += `<tr><td>${i + 1}</td><td>${r.bid} ${SUIT_SYMBOLS[r.trump]} <span class="${r.made ? 'made' : 'bait'}">${r.made ? '✓' : 'bait'}</span><br><small>${esc(seatName(v, r.bidder))}</small></td><td>+${r.gained[0]}<br><b>${r.scores[0]}</b></td><td>+${r.gained[1]}<br><b>${r.scores[1]}</b></td></tr>`;
   });
   html += '</table>';
-  html += `<p class="muted">Game to ${v.settings.target}. Bidding team counts first. Money so far — bonuses: ${v.money.bonus.map((b, t) => `Team ${t + 1} $${b.toFixed(2)}`).join(', ')}; baits set: ${v.money.baits.map((b, t) => `Team ${t + 1} ×${b}`).join(', ')}.</p>`;
+  html += `<p class="muted">Scores are in tens (each hand rounded to the nearest ten). Each game is to ${v.settings.target}, and a match is two games: money only changes hands if one team wins both. Bidding team counts first. This game so far — bonuses: ${v.money.bonus.map((b, t) => `Team ${t + 1} $${b.toFixed(2)}`).join(', ')}; baits set: ${v.money.baits.map((b, t) => `Team ${t + 1} ×${b}`).join(', ')}.</p>`;
   html += `<h4>Log</h4><div class="muted">${v.log.slice().reverse().map(esc).join('<br>')}</div>`;
   $('#scoresBody').innerHTML = html;
 }
@@ -766,6 +779,59 @@ function renderScores(v) {
 function renderChat() {
   $('#chatLog').innerHTML = app.chat.map((e) => (e.sys ? `<div class="sys">${esc(e.text)}</div>` : `<div><b>${esc(e.name)}:</b> ${esc(e.text)}</div>`)).join('') || '<div class="sys">Chat with the table here.</div>';
   $('#chatLog').scrollTop = 1e9;
+}
+
+// Hand summary. Scores are shown in tens; the exact count is only shown where it decides
+// whether the bid was made (rounding up never makes a bid).
+function roundSummaryHTML(v, r) {
+  const mc = r.meldCounted || r.meld;
+  const exact = mc[r.bidTeam] + r.cardPts[r.bidTeam];
+  let html = `<p>${esc(seatName(v, r.bidder))} bid <b>${r.bid}</b> in ${SUIT_SYMBOLS[r.trump]} and had <b>${exact}</b> (meld ${mc[r.bidTeam]} + cards ${r.cardPts[r.bidTeam]}) — <span class="${r.made ? 'made' : 'bait'}">${r.made ? 'MADE IT' : 'WENT BAIT'}</span></p>`;
+  html += '<table class="summary"><tr><th></th>' + [0, 1].map((t) => `<th class="t${t}">${esc(teamLabel(v, t))}${t === r.bidTeam ? ' (bid)' : ''}</th>`).join('') + '</tr>';
+  const bait = (t) => t === r.bidTeam && !r.made;
+  const meldTens = (t) => (mc[t] !== r.meld[t] ? `<s>${r.meld[t] / 10}</s> 0 <small class="bait">no tricks</small>` : bait(t) ? `<s>${mc[t] / 10}</s>` : mc[t] / 10);
+  // card share in tens, so that meld + cards always adds up to what was scored
+  const cardTens = (t) => (bait(t) ? `<s>${Math.round(r.cardPts[t] / 10)}</s>` : r.gained[t] - mc[t] / 10);
+  html += `<tr><td>Meld</td><td>${meldTens(0)}</td><td>${meldTens(1)}</td></tr>`;
+  html += `<tr><td>Cards <small class="muted">(incl. shtuch)</small></td><td>${cardTens(0)}</td><td>${cardTens(1)}</td></tr>`;
+  html += `<tr><td>Scored this hand</td><td><b>+${r.gained[0]}</b></td><td><b>+${r.gained[1]}</b></td></tr>`;
+  html += `<tr><td>Total</td><td><b>${r.scores[0]}</b></td><td><b>${r.scores[1]}</b></td></tr></table>`;
+  html += '<p class="muted small">Scores are in tens, rounded to the nearest ten.</p>';
+  return html;
+}
+
+const usd = (x) => `$${x.toFixed(2)}`;
+function moneyBreakdown(g) {
+  return `$1.50 base${g.bonus ? ` + ${usd(g.bonus)} big-bid bonus` : ''}${g.baits ? ` + ${usd(g.baits)} for setting them bait ${g.baits}×` : ''}`;
+}
+
+function gameOverHTML(v) {
+  const g = v.gameOver;
+  const sr = v.series || { game: 1, results: [{ winner: g.winner, perPlayer: g.perPlayer, scores: v.scores }], outcome: null };
+  const mine = isWatching() ? null : teamOf(app.seat);
+  const team = (t) => `<span class="t${t}">${esc(teamLabel(v, t))}</span>`;
+  const host = app.mode !== 'client';
+  const statsBtn = account.enabled ? `<button class="btn" data-stats>${account.user ? 'View stats' : 'Stats'}</button>` : '';
+  let html = '';
+  if (!sr.outcome) {
+    // game 1 finished
+    html += `<h3>${mine === null ? '' : mine === g.winner ? '🎉 You win game 1! ' : 'You lose game 1. '}${team(g.winner)} reach ${v.settings.target}${g.bidderOut ? ' (bidders out!)' : ''}.</h3>`;
+    html += `<p>On to game 2, starting again from 0–0. If ${team(g.winner)} win game 2 too, they collect for both games (this one is worth ${usd(g.perPlayer)} each: ${moneyBreakdown(g)}). If ${team(1 - g.winner)} win game 2, the match is a wash and no money changes hands.</p>`;
+    html += `<div class="actions">${statsBtn}${host ? '<button class="btn primary" data-nextgame>Start game 2</button>' : '<span class="muted">Waiting for the host to start game 2…</span>'}</div>`;
+  } else {
+    const o = sr.outcome;
+    if (o.sweep) {
+      html += `<h3>${mine === null ? '' : mine === o.winner ? '🎉 You win the match! ' : 'You lose the match. '}${team(o.winner)} won both games.</h3>`;
+      html += `<p>Each winner collects <b>${usd(o.perPlayer)}</b> from an opponent:</p><ul>${sr.results.map((x, i) => `<li>Game ${i + 1}: ${usd(x.perPlayer)}</li>`).join('')}</ul>`;
+      html += `<p class="muted">Game 2 breakdown: ${moneyBreakdown(g)}.</p>`;
+    } else {
+      html += `<h3>${team(g.winner)} win game 2. The match is tied 1–1: it's a wash.</h3>`;
+      html += '<p>Each team won a game, so no money changes hands.</p>';
+    }
+    html += `<div class="actions">${statsBtn}${host ? '<button class="btn primary" data-newgame>New match</button>' : '<span class="muted">Waiting for the host to start a new match…</span>'}</div>`;
+  }
+  if (account.enabled && !account.user) html += '<p class="muted">Sign in from the home screen to have your games recorded.</p>';
+  return html;
 }
 
 function readyBtn(ready, label) {
@@ -788,26 +854,13 @@ function renderOverlay(v) {
     html += `<div class="actions"><span class="muted">${ready ? `Waiting for ${4 - v.ready.length} player(s)…` : ''}</span>${readyBtn(ready, 'Play cards')}</div></div>`;
   } else if (v.phase === 'roundEnd' || v.phase === 'gameOver') {
     const r = v.result;
-    html += `<div class="ocard">${coachInline}<h2>${v.phase === 'gameOver' ? 'Game over' : `Round ${v.round} result`}</h2>`;
-    if (r) {
-      html += `<p>${esc(seatName(v, r.bidder))} bid <b>${r.bid}</b> in ${SUIT_SYMBOLS[r.trump]} — <span class="${r.made ? 'made' : 'bait'}">${r.made ? 'MADE IT' : 'WENT BAIT'}</span></p>`;
-      html += '<table class="summary"><tr><th></th>' + [0, 1].map((t) => `<th class="t${t}">${esc(teamLabel(v, t))}${t === r.bidTeam ? ' (bid)' : ''}</th>`).join('') + '</tr>';
-      const mc = r.meldCounted || r.meld;
-      html += `<tr><td>Meld</td>${[0, 1].map((t) => `<td>${mc[t] !== r.meld[t] ? `<s>${r.meld[t]}</s> 0 <small class="bait">no tricks</small>` : r.meld[t]}</td>`).join('')}</tr>`;
-      html += `<tr><td>Cards (incl. shtuch)</td><td>${r.cardPts[0]}</td><td>${r.cardPts[1]}</td></tr>`;
-      if (r.raw) html += `<tr><td>Points this round</td><td>${r.raw[0]}</td><td>${r.raw[1]}</td></tr>`;
-      html += `<tr><td>Scored <small class="muted">(÷10, rounded down)</small></td><td><b>+${r.gained[0]}</b></td><td><b>+${r.gained[1]}</b></td></tr>`;
-      html += `<tr><td>Total</td><td><b>${r.scores[0]}</b></td><td><b>${r.scores[1]}</b></td></tr></table>`;
-    }
+    html += `<div class="ocard">${coachInline}<h2>${v.phase === 'gameOver' ? `Game ${v.gameOver.game || 1} of 2 is over` : `Hand ${v.round} result`}</h2>`;
+    if (v.series) html += `<p class="seriesline">${seriesLabel(v, true)}</p>`;
+    if (r) html += roundSummaryHTML(v, r);
     if (app.tutorial) {
       html += '<div class="actions"><button class="btn" data-tut-home>Home</button><button class="btn" data-tut-again>Replay tutorial</button><button class="btn primary" data-tut-real>Play a real game</button></div>';
     } else if (v.phase === 'gameOver') {
-      const g = v.gameOver;
-      const us = g.winner === teamOf(app.seat);
-      html += `<h3>${isWatching() ? '' : us ? '🎉 You win!' : 'You lose.'} ${esc(teamLabel(v, g.winner))} reach ${v.settings.target}${g.bidderOut ? ' (bidders out!)' : ''}.</h3>`;
-      html += `<p>Each winner collects <b>$${g.perPlayer.toFixed(2)}</b> from an opponent: $1.50 base${g.bonus ? ` + $${g.bonus.toFixed(2)} big-bid bonus` : ''}${g.baits ? ` + $${g.baits.toFixed(2)} for setting them bait ${g.baits}×` : ''}.</p>`;
-      html += `<div class="actions">${account.enabled ? `<button class="btn" data-stats>${account.user ? 'View stats' : 'Stats'}</button>` : ''}${app.mode !== 'client' ? '<button class="btn primary" data-newgame>New game</button>' : '<span class="muted">Waiting for the host to start a new game…</span>'}</div>`;
-      if (account.enabled && !account.user) html += '<p class="muted">Sign in from the home screen to have your games recorded.</p>';
+      html += gameOverHTML(v);
     } else {
       const ready = v.ready.includes(app.seat);
       html += `<div class="actions"><span class="muted">${ready ? `Waiting for ${4 - v.ready.length} player(s)…` : ''}</span>${readyBtn(ready, 'Next hand')}</div>`;
@@ -835,6 +888,7 @@ function initEvents() {
     if (!b) return;
     if (b.hasAttribute('data-ready')) send({ type: 'ready' });
     if (b.hasAttribute('data-newgame')) { app.host.start(); }
+    if (b.hasAttribute('data-nextgame')) { app.host.nextGame(); }
     if (b.hasAttribute('data-stats')) openStats();
     if (b.hasAttribute('data-tut-home')) leave();
     if (b.hasAttribute('data-tut-again')) { endTutorial(); startTutorial(); }
@@ -873,14 +927,13 @@ function initEvents() {
   $('#newGameBtn').onclick = (e) => confirmTap(e.currentTarget, 'Tap again to restart', () => { app.host.start(); $('#menuDlg').close(); });
   const toggleLast = (force) => {
     const v = app.view;
-    if (!v?.lastTrick || v.phase !== 'play') { toast('No trick played yet.'); return; }
+    if (!v?.lastTrick || v.phase !== 'play') return;
     app.showLast = force ?? !app.showLast;
     clearTimeout(app.lastTimer);
     if (app.showLast) app.lastTimer = setTimeout(() => { app.showLast = false; if (app.view) renderTrick(app.view); }, 6000);
     renderTrick(v);
   };
   $('#lastTrickToggle').onclick = () => toggleLast();
-  $('#lastTrickBtn').onclick = () => { $('#menuDlg').close(); toggleLast(true); };
   $('#helperToggle').onclick = () => $('#side').classList.toggle('open');
   $('#sideClose').onclick = () => $('#side').classList.remove('open');
   $$('.tab').forEach((t) => (t.onclick = () => {

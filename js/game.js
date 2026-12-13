@@ -2,7 +2,7 @@
 import { deal, sortHand, teamOf, partnerOf, suitOf, pointsOf, SUIT_NAMES, SUIT_SYMBOLS, cardLabel, LAST_TRICK_BONUS } from './cards.js';
 import { calcMeld, contribution } from './meld.js';
 import { legalCards, trickWinnerIndex, trickPoints, scoreRound, checkWinner, bidBonus,
-  MIN_BID, BID_STEP, FORCED_DEALER_BID, GAME_TARGET } from './rules.js';
+  MIN_BID, BID_STEP, FORCED_DEALER_BID, GAME_TARGET, SERIES_GAMES, seriesOutcome } from './rules.js';
 import { botBid, botTrump, botPlay } from './bot.js';
 
 export const SEAT_DIRS = ['South', 'West', 'North', 'East'];
@@ -44,8 +44,23 @@ export class GameHost {
   isAuto(seat) { const x = this.s.seats[seat]; return x.type === 'bot' || !x.connected; }
   log(msg) { this.s.log.push(msg); if (this.s.log.length > 60) this.s.log.shift(); }
 
+  // Start a new match (two games to 100).
   start() {
     if (this.s.seats.some((x) => x.type === 'open')) return { ok: false, error: 'All four seats must be filled.' };
+    this.s.series = { game: 1, results: [], outcome: null };
+    return this.startGame();
+  }
+
+  // Game 2 of the match: scores start again from 0, and the deal keeps moving left.
+  nextGame() {
+    const s = this.s;
+    if (s.phase !== 'gameOver' || !s.series || s.series.game >= SERIES_GAMES) return { ok: false, error: 'The match is over.' };
+    s.series.game++;
+    s.dealer = (s.dealer + 1) % 4;
+    return this.startGame();
+  }
+
+  startGame() {
     this.s.scores = [0, 0];
     this.s.money = { bonus: [0, 0], baits: [0, 0] };
     this.s.history = [];
@@ -208,8 +223,13 @@ export class GameHost {
       s.phase = 'gameOver';
       const loserBaits = s.money.baits[winner];
       const perPlayer = 1.5 + s.money.bonus[winner] + loserBaits * 1.0;
-      s.gameOver = { winner, perPlayer, bonus: s.money.bonus[winner], baits: loserBaits, bidderOut: winner === bidTeam && s.scores[1 - winner] >= s.settings.target };
-      this.log(`Game over — ${this.teamName(winner)} win!`);
+      const series = s.series || (s.series = { game: 1, results: [], outcome: null });
+      series.results.push({ winner, perPlayer, scores: s.scores.slice() });
+      series.outcome = seriesOutcome(series.results);
+      // money actually paid for this game (recorded in stats): nothing until the match is decided
+      const paid = series.outcome ? series.outcome.perPlayer : 0;
+      s.gameOver = { winner, perPlayer, paid, game: series.game, bonus: s.money.bonus[winner], baits: loserBaits, bidderOut: winner === bidTeam && s.scores[1 - winner] >= s.settings.target };
+      this.log(`Game ${series.game} over — ${this.teamName(winner)} win!`);
     } else {
       s.phase = 'roundEnd';
       s.ready = [];
@@ -270,7 +290,7 @@ export class GameHost {
       gameId: s.gameId || null, startedAt: s.startedAt || null,
       seats: s.seats.map((x, i) => ({ name: x.name || '', type: x.type, connected: x.connected, userId: x.userId || null, cardCount: s.hands ? s.hands[i].length : 0, team: teamOf(i) })),
       scores: s.scores, history: s.history, settings: s.settings, log: s.log.slice(-30),
-      money: s.money, gameOver: s.gameOver || null,
+      money: s.money, gameOver: s.gameOver || null, series: s.series || null,
     };
     if (s.phase === 'lobby') return v;
     Object.assign(v, {

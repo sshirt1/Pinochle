@@ -9,7 +9,7 @@ You can play it in the browser on a phone or a computer:
 - **Practice hand (tutorial)**: a guided hand for new players. A coach box explains the
   bid, trump, meld, each play (with a suggested card and the reason) and the scoring.
 - **Solo**: you and three computer players.
-- **Last trick**: tap “↺ Last trick” on the table (or use the menu) to see the trick that was just taken.
+- **Last trick**: tap “↺ Last trick” in the corner of the table to see the cards of the trick that was just taken, laid out as they were played, with the winning card outlined.
 - **Online**: one person hosts a room and shares a link. Up to 4 people join from their
   own phones or computers. Empty seats can be filled with computer players. For example,
   two people sitting South and North can partner up against two bots.
@@ -118,7 +118,8 @@ Until `js/config.js` is filled in, the game works as before, just without accoun
 - **Pack** counts only when it's in trump. In any other suit, its king and queen are just a marriage.
 - **Double sets** (double aces, kings and so on) score twice the single value. Double pinochle is the exception at 140.
 - **Out of the led suit**: you must trump, over-trumping if you can. If you can't beat the trump already played, you still have to play a trump.
-- **Scoring in tens**: each hand's points are divided by 10 and rounded down (337 → 33). The game is to 100. Bids stay in full numbers (150, 210, …).
+- **Scoring in tens**: each hand's points are divided by 10 and rounded to the nearest ten (357 → 36). Whether the bid was made is checked on the exact count first, so rounding up never makes a bid. A game is to 100. Bids stay in full numbers (150, 210, …).
+- **Two-game match**: you play two games to 100. Money only changes hands if one team wins both games (they collect for both); if each team wins one, it's a wash. The top bar shows "Game 1 of 2" / "Game 2 of 2" and who won game 1.
 - **No tricks, no meld**: a team that wins no tricks scores 0 for its meld.
 - **Dealer's partner** may only bid 150/160 with a real opener (80+ in meld and aces).
 - **Bidders out**: if both teams reach 100 in the same hand, the bidding team wins. Near the end, the bid suggestions and the computer players stretch their bids.
