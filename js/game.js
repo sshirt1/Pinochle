@@ -9,8 +9,9 @@ export const SEAT_DIRS = ['South', 'West', 'North', 'East'];
 const BOT_NAMES = ['Herman', 'Selwin', 'Gramps', 'Sadie', 'Morty', 'Bubbie'];
 
 export class GameHost {
-  constructor({ onChange = () => {}, rng = Math.random, delays = {}, settings = {} } = {}) {
+  constructor({ onChange = () => {}, rng = Math.random, delays = {}, settings = {}, botsPass = false } = {}) {
     this.onChange = onChange;
+    this.botsPass = botsPass; // tutorial: computer players pass in the auction
     this.rng = rng;
     this.delays = { bot: 900, trick: 1600, ...delays };
     this.timer = null;
@@ -194,12 +195,12 @@ export class GameHost {
     const s = this.s;
     const bidTeam = s.bidTeam;
     const teamTricks = [s.tricksWon[0] + s.tricksWon[2], s.tricksWon[1] + s.tricksWon[3]];
-    const { made, gained, meldCounted } = scoreRound({ bidTeam, bid: s.highBid, meld: s.meldTeam, cardPts: s.cardPts, tricks: teamTricks });
+    const { made, raw, gained, meldCounted } = scoreRound({ bidTeam, bid: s.highBid, meld: s.meldTeam, cardPts: s.cardPts, tricks: teamTricks });
     s.scores = [s.scores[0] + gained[0], s.scores[1] + gained[1]];
     if (made && s.highBid >= 350) s.money.bonus[bidTeam] += bidBonus(s.highBid);
     if (!made) s.money.baits[1 - bidTeam]++;
     const forced = s.highSeat === s.dealer && s.bids.slice(0, 3).every((b) => b.amount === null);
-    s.result = { dealer: s.dealer, forced, bidTeam, bidder: s.highSeat, bid: s.highBid, trump: s.trump, meld: s.meldTeam.slice(), meldCounted, teamTricks, cardPts: s.cardPts.slice(), made, gained, scores: s.scores.slice() };
+    s.result = { dealer: s.dealer, forced, bidTeam, bidder: s.highSeat, bid: s.highBid, trump: s.trump, meld: s.meldTeam.slice(), meldCounted, raw, teamTricks, cardPts: s.cardPts.slice(), made, gained, scores: s.scores.slice() };
     s.history.push(s.result);
     this.log(made ? `${this.name(s.highSeat)}'s team made ${s.highBid}.` : `${this.name(s.highSeat)}'s team went bait on ${s.highBid}!`);
     const winner = checkWinner(s.scores, bidTeam, s.settings.target);
@@ -246,7 +247,8 @@ export class GameHost {
     const s = this.s;
     if (s.turn !== seat) return;
     let a;
-    if (s.phase === 'bidding') a = botBid(s.hands[seat], seat, s.dealer, s.bids, { scores: s.scores, target: s.settings.target });
+    if (s.phase === 'bidding' && this.botsPass) a = seat === s.dealer && s.highBid === null ? { type: 'bid', amount: FORCED_DEALER_BID } : { type: 'pass' };
+    else if (s.phase === 'bidding') a = botBid(s.hands[seat], seat, s.dealer, s.bids, { scores: s.scores, target: s.settings.target });
     else if (s.phase === 'trump') a = botTrump(s.hands[seat]);
     else if (s.phase === 'play') {
       a = { type: 'play', card: botPlay({ hand: s.hands[seat], seat, trick: s.trick, trump: s.trump, bidSeat: s.highSeat, played: new Set(s.played), tricks: s.tricks, melds: s.melds, bid: s.highBid, meldTeam: s.meldTeam, cardPts: s.cardPts, teamTricks: [s.tricksWon[0] + s.tricksWon[2], s.tricksWon[1] + s.tricksWon[3]] }) };

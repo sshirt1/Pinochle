@@ -6,7 +6,8 @@
 <meta name="theme-color" content="#0f3d2a">
 <title>Clabyosh Pinochle</title>
 <meta name="claude:search" content="A four-player partnership pinochle card game played on a green felt table, against computer players or friends online. Players bid once around with the dealer last, name trump, show meld and play twelve tricks. A side panel suggests bids using family bidding conventions and highlights the meld in your hand.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♠</text></svg>">
+<link rel="icon" type="image/svg+xml" href="img/logo.svg">
+<link rel="apple-touch-icon" href="img/logo-180.png">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -14,7 +15,7 @@
 <!-- ============================== HOME ============================== -->
 <section id="home" class="screen">
   <div class="home-card">
-    <div class="logo"><span>♠</span><span class="red">♥</span><span>♣</span><span class="red">♦</span></div>
+    <div class="logo"><img src="img/logo.svg" alt="Pinochle: queen of spades and jack of diamonds"></div>
     <h1>Clabyosh Pinochle</h1>
     <p class="tag">Four-handed partnership pinochle — the family way. Bid once around, dealer bids last.</p>
     <div id="acctBox" class="acct"></div>
@@ -23,6 +24,7 @@
     </label>
     <div class="home-actions">
       <button id="soloBtn" class="btn primary big">Play solo<small>You + 3 computer players</small></button>
+      <button id="tutorialBtn" class="btn big">New to Clabyosh? Try a practice hand<small>A guided hand that explains each step</small></button>
       <button id="hostBtn" class="btn big">Host an online game<small>Invite friends with a link</small></button>
       <div class="join-row">
         <input id="codeInput" maxlength="5" placeholder="CODE" autocapitalize="characters" autocomplete="off">
@@ -95,6 +97,9 @@
           <div id="centerMsg" class="center-msg"></div>
         </div>
         <div class="plate" data-rel="0"></div>
+        <button id="lastTrickToggle" class="lasttrick-btn hidden" title="Show the last trick">↺ Last trick</button>
+        <div id="lastTrickTag" class="lasttrick-tag hidden"></div>
+        <div id="coach" class="coach hidden" aria-live="polite"></div>
       </div>
       <div id="actionBar" class="actionbar"></div>
       <div id="hand" class="hand"></div>
@@ -214,7 +219,7 @@
     <li>Bidding team scores meld + cards if that reaches the bid; otherwise they go <b>bait</b> and score 0.</li>
     <li>Defenders score their meld + cards.</li>
     <li>A team must win <b>at least one trick</b> to keep its meld.</li>
-    <li>First team to 1000 wins. The bidding team counts first ("bidders out").</li>
+    <li>Scores are kept in tens: each round's points are divided by 10 and rounded down (257 → 25). First team to <b>100</b> wins. The bidding team counts first ("bidders out").</li>
     <li>Money: $1.50 each to the winners, +$0.50 for a made 350 (+$0.50 per 50 above), +$1.00 for each time they set their opponents bait.</li>
   </ul>
   <form method="dialog"><button class="btn primary">Got it</button></form>

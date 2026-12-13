@@ -48,10 +48,15 @@ test('legal: already trumped -> any of led suit', () => {
   const trick = [{seat:0,card:M(C,R10)},{seat:1,card:M(S,R9)}];
   assert.deepEqual(legalCards(hand, trick, S).sort(), hand.slice().sort());
 });
+test('round points are divided by 10 and rounded down', () => {
+  const r = scoreRound({ bidTeam: 1, bid: 200, meld: [40, 60], cardPts: [97, 153], tricks: [4, 8] });
+  assert.deepEqual(r.raw, [137, 213]);
+  assert.deepEqual(r.gained, [13, 21]);
+});
 test('scoring and bidders out', () => {
-  const s0 = scoreRound({bidTeam:0,bid:250,meld:[100,40],cardPts:[140,110]}); assert.equal(s0.made, false); assert.deepEqual(s0.gained, [0,150]);
-  assert.equal(checkWinner([1010,1100],0), 0);
-  assert.equal(checkWinner([990,1100],0), 1);
+  const s0 = scoreRound({bidTeam:0,bid:250,meld:[100,40],cardPts:[140,110]}); assert.equal(s0.made, false); assert.deepEqual(s0.gained, [0,15]);
+  assert.equal(checkWinner([101,110],0), 0);
+  assert.equal(checkWinner([99,110],0), 1);
   assert.equal(bidBonus(350), 0.5); assert.equal(bidBonus(400), 1.0); assert.equal(bidBonus(340), 0);
 });
 test('advisor: aces around opens 220 from first seat', () => {
@@ -66,12 +71,12 @@ test('full bot game completes with legal play', async () => {
     g.fillBots(); g.start();
   });
   const g = await done;
-  assert.ok(Math.max(...g.s.scores) >= 1000);
+  assert.ok(Math.max(...g.s.scores) >= 100);
   assert.ok(g.s.history.length > 2);
 });
 test('no tricks, no meld', () => {
   const r = scoreRound({ bidTeam: 0, bid: 200, meld: [120, 60], cardPts: [250, 0], tricks: [12, 0] });
-  assert.deepEqual(r.gained, [370, 0]);
+  assert.deepEqual(r.gained, [37, 0]);
   const r2 = scoreRound({ bidTeam: 0, bid: 150, meld: [160, 20], cardPts: [0, 250], tricks: [0, 12] });
   assert.equal(r2.made, false);
 });

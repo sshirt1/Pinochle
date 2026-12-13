@@ -5,6 +5,7 @@ import { suggestBid, evaluateHand, bidPosition } from './advisor.js';
 import { GameHost, SEAT_DIRS } from './game.js';
 import { NetHost, NetClient, createPeer, randomCode, hostPeerId } from './net.js';
 import { Media } from './media.js';
+import { coach, mulberry32, TUTORIAL_SEED, TUTORIAL_DEALER } from './tutorial.js';
 import { account, signIn, signOut, verify, reportGame, renderStats } from './account.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -57,6 +58,7 @@ function initHome() {
   const q = new URLSearchParams(location.search);
   if (q.get('room')) $('#codeInput').value = q.get('room').toUpperCase();
   $('#soloBtn').onclick = startSolo;
+  $('#tutorialBtn').onclick = startTutorial;
   $('#hostBtn').onclick = startHost;
   $('#joinBtn').onclick = () => startClient($('#codeInput').value.trim().toUpperCase());
   $('#codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#joinBtn').click(); });
@@ -72,6 +74,43 @@ function startSolo() {
   app.host.fillBots();
   app.host.start();
   show('game');
+}
+
+// ====================================================================== tutorial
+function startTutorial() {
+  app.mode = 'solo';
+  app.seat = 0;
+  app.tutorial = { page: 0, seat: 0 };
+  app.prefs = { suggest: true, meld: true }; // not saved: your own settings come back after the tutorial
+  document.body.classList.add('is-host', 'is-tutorial');
+  app.host = new GameHost({ onChange: () => hostChanged(), botsPass: true, delays: { bot: 1500, trick: 2800 } });
+  app.host.setSeat(0, { type: 'human', name: myName(), token: store.get('token'), connected: true, userId: null });
+  app.host.fillBots();
+  app.host.s.dealer = TUTORIAL_DEALER;
+  app.host.rng = mulberry32(TUTORIAL_SEED);
+  app.host.start();
+  app.host.rng = Math.random;
+  show('game');
+}
+
+function coachBoxHTML(info, floating) {
+  return `<div class="coach-head"><span class="coach-badge">Tutorial${info.step ? ` · ${info.step}` : ''}</span><b>${info.title}</b>${floating ? `<button class="coach-min" data-coach-min title="Show or hide the tips">${app.tutorial.min ? '▾ Show' : '▴ Hide'}</button>` : ''}</div>
+    <div class="coach-body">${info.body}</div>
+    ${floating ? `<div class="coach-actions"><button class="btn small" data-coach-skip>Exit tutorial</button>${info.next ? `${app.tutorial.page > 0 ? '<button class="btn small" data-coach-back>Back</button>' : ''}<button class="btn small primary" data-coach-next>Next</button>` : ''}</div>` : ''}`;
+}
+
+function renderCoach(v) {
+  const el = $('#coach');
+  const info = app.tutorial ? coach(v, app.tutorial, app.host.s) : null;
+  app.coachInfo = info;
+  const floating = info && !info.inline;
+  el.classList.toggle('hidden', !floating);
+  el.classList.toggle('min', !!app.tutorial?.min);
+  $('#actionBar').classList.toggle('coach-wait', !!info?.next);
+  if (floating) {
+    const html = coachBoxHTML(info, true);
+    if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  }
 }
 
 // ====================================================================== host online
@@ -300,6 +339,8 @@ function render() {
   renderMediaButtons();
   if (v.phase === 'lobby') { renderLobby(v); show('lobby'); renderVideos(); return; }
   show('game');
+  if (app.showLast && v.trick && v.trick.length && app.prevTrickLen !== v.trick.length) app.showLast = false;
+  app.prevTrickLen = v.trick ? v.trick.length : 0;
   if (v.phase === 'gameOver' && account.user && !app.reported?.has(v.gameId)) {
     (app.reported ||= new Set()).add(v.gameId);
     reportGame(v, app.mode === 'solo' ? 'solo' : 'online').then((ok) => { if (ok) toast('Game saved to your stats.'); });
@@ -311,6 +352,7 @@ function render() {
   renderHand(v);
   renderHelper(v);
   renderScores(v);
+  renderCoach(v);
   renderOverlay(v);
   renderVideos();
 }
@@ -418,10 +460,20 @@ function renderTrick(v) {
   let msg = '';
   let trick = v.trick || [];
   let winner = null;
-  if (v.phase === 'play' && trick.length === 0 && v.lastTrick && v.lastTrick.cards) {
-    // nothing — new trick about to be led
+  const lt = v.lastTrick;
+  const canShowLast = v.phase === 'play' && lt && lt.cards && v.trick.length < 4;
+  if (!canShowLast) app.showLast = false;
+  $('#lastTrickToggle').classList.toggle('hidden', !canShowLast);
+  $('#lastTrickToggle').classList.toggle('on', !!app.showLast);
+  $('#lastTrickToggle').textContent = app.showLast ? '✕ Back to this trick' : '↺ Last trick';
+  $('#trick').classList.toggle('showing-last', !!app.showLast);
+  $('#lastTrickTag').classList.toggle('hidden', !app.showLast);
+  if (app.showLast) {
+    trick = lt.cards;
+    winner = lt.winner;
+    $('#lastTrickTag').textContent = `Last trick: ${seatName(v, lt.winner)} took it · ${lt.points} pts${lt.shtuch ? ' + 10 shtuch' : ''}`;
   }
-  if (trick.length === 4) {
+  if (trick.length === 4 && !app.showLast) {
     // find winner for highlight
     const w = winnerOf(trick, v.trump);
     winner = trick[w].seat;
@@ -441,7 +493,7 @@ function renderTrick(v) {
   } else if (v.phase === 'play' && trick.length === 0) {
     msg = v.turn === app.seat ? 'Your lead' : '';
   }
-  $('#centerMsg').innerHTML = trick.length || !msg ? '' : `<div>${msg}</div>`;
+  $('#centerMsg').innerHTML = trick.length || !msg || app.showLast ? '' : `<div>${msg}</div>`;
 }
 
 function winnerOf(trick, trump) {
@@ -623,8 +675,9 @@ function renderChat() {
 function renderOverlay(v) {
   const o = $('#overlay');
   let html = '';
+  const coachInline = app.coachInfo?.inline ? `<div class="coach inline">${coachBoxHTML(app.coachInfo, false)}</div>` : '';
   if (v.phase === 'meld') {
-    html += `<div class="ocard"><h2>Meld — trump is <span class="${isRed(v.trump) ? 'red' : ''}">${SUIT_SYMBOLS[v.trump]} ${SUIT_NAMES[v.trump]}</span></h2>`;
+    html += `<div class="ocard">${coachInline}<h2>Meld — trump is <span class="${isRed(v.trump) ? 'red' : ''}">${SUIT_SYMBOLS[v.trump]} ${SUIT_NAMES[v.trump]}</span></h2>`;
     html += `<p class="muted">${esc(seatName(v, v.highSeat))} bid ${v.highBid}. Bidding team meld: <b>${v.meldTeam[v.bidTeam]}</b> → needs <b>${Math.max(0, v.highBid - v.meldTeam[v.bidTeam])}</b> of the 250 card points.</p><div class="meldgrid">`;
     for (let i = 0; i < 4; i++) {
       const seat = (app.seat + i) % 4;
@@ -635,17 +688,20 @@ function renderOverlay(v) {
     html += `<div class="actions"><span class="muted">${ready ? `Waiting for ${4 - v.ready.length} player(s)…` : ''}</span><button class="btn primary" data-ready ${ready ? 'disabled' : ''}>Play cards</button></div></div>`;
   } else if (v.phase === 'roundEnd' || v.phase === 'gameOver') {
     const r = v.result;
-    html += `<div class="ocard"><h2>${v.phase === 'gameOver' ? 'Game over' : `Round ${v.round} result`}</h2>`;
+    html += `<div class="ocard">${coachInline}<h2>${v.phase === 'gameOver' ? 'Game over' : `Round ${v.round} result`}</h2>`;
     if (r) {
       html += `<p>${esc(seatName(v, r.bidder))} bid <b>${r.bid}</b> in ${SUIT_SYMBOLS[r.trump]} — <span class="${r.made ? 'made' : 'bait'}">${r.made ? 'MADE IT' : 'WENT BAIT'}</span></p>`;
       html += '<table class="summary"><tr><th></th>' + [0, 1].map((t) => `<th class="t${t}">${esc(teamLabel(v, t))}${t === r.bidTeam ? ' (bid)' : ''}</th>`).join('') + '</tr>';
       const mc = r.meldCounted || r.meld;
       html += `<tr><td>Meld</td>${[0, 1].map((t) => `<td>${mc[t] !== r.meld[t] ? `<s>${r.meld[t]}</s> 0 <small class="bait">no tricks</small>` : r.meld[t]}</td>`).join('')}</tr>`;
       html += `<tr><td>Cards (incl. shtuch)</td><td>${r.cardPts[0]}</td><td>${r.cardPts[1]}</td></tr>`;
-      html += `<tr><td>Scored this round</td><td><b>${r.gained[0]}</b></td><td><b>${r.gained[1]}</b></td></tr>`;
+      if (r.raw) html += `<tr><td>Points this round</td><td>${r.raw[0]}</td><td>${r.raw[1]}</td></tr>`;
+      html += `<tr><td>Scored <small class="muted">(÷10, rounded down)</small></td><td><b>+${r.gained[0]}</b></td><td><b>+${r.gained[1]}</b></td></tr>`;
       html += `<tr><td>Total</td><td><b>${r.scores[0]}</b></td><td><b>${r.scores[1]}</b></td></tr></table>`;
     }
-    if (v.phase === 'gameOver') {
+    if (app.tutorial) {
+      html += '<div class="actions"><button class="btn" data-tut-home>Home</button><button class="btn" data-tut-again>Replay tutorial</button><button class="btn primary" data-tut-real>Play a real game</button></div>';
+    } else if (v.phase === 'gameOver') {
       const g = v.gameOver;
       const us = g.winner === teamOf(app.seat);
       html += `<h3>${us ? '🎉 You win!' : 'You lose.'} ${esc(teamLabel(v, g.winner))} reach ${v.settings.target}${g.bidderOut ? ' (bidders out!)' : ''}.</h3>`;
@@ -679,6 +735,18 @@ function initEvents() {
     if (b.hasAttribute('data-ready')) send({ type: 'ready' });
     if (b.hasAttribute('data-newgame')) { app.host.start(); }
     if (b.hasAttribute('data-stats')) openStats();
+    if (b.hasAttribute('data-tut-home')) leave();
+    if (b.hasAttribute('data-tut-again')) { endTutorial(); startTutorial(); }
+    if (b.hasAttribute('data-tut-real')) { endTutorial(); startSolo(); }
+  });
+  $('#coach').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || !app.tutorial) return;
+    if (b.hasAttribute('data-coach-min')) app.tutorial.min = !app.tutorial.min;
+    if (b.hasAttribute('data-coach-next')) app.tutorial.page++;
+    if (b.hasAttribute('data-coach-back')) app.tutorial.page = Math.max(0, app.tutorial.page - 1);
+    if (b.hasAttribute('data-coach-skip')) { leave(); return; }
+    render();
   });
   $('#lobby').addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -702,12 +770,16 @@ function initEvents() {
   $('#menuBtn').onclick = () => $('#menuDlg').showModal();
   $('#quitBtn').onclick = (e) => confirmTap(e.currentTarget, 'Tap again to leave', leave);
   $('#newGameBtn').onclick = (e) => confirmTap(e.currentTarget, 'Tap again to restart', () => { app.host.start(); $('#menuDlg').close(); });
-  $('#lastTrickBtn').onclick = () => {
-    const lt = app.view?.lastTrick;
-    $('#menuDlg').close();
-    if (!lt) { toast('No trick played yet.'); return; }
-    toast(`Last trick → ${seatName(app.view, lt.winner)} (${lt.points} pts): ${lt.cards.map((t) => `${seatName(app.view, t.seat)} ${RANKS[rankOf(t.card)]}${SUIT_SYMBOLS[suitOf(t.card)]}`).join(', ')}`, 7000);
+  const toggleLast = (force) => {
+    const v = app.view;
+    if (!v?.lastTrick || v.phase !== 'play') { toast('No trick played yet.'); return; }
+    app.showLast = force ?? !app.showLast;
+    clearTimeout(app.lastTimer);
+    if (app.showLast) app.lastTimer = setTimeout(() => { app.showLast = false; if (app.view) renderTrick(app.view); }, 6000);
+    renderTrick(v);
   };
+  $('#lastTrickToggle').onclick = () => toggleLast();
+  $('#lastTrickBtn').onclick = () => { $('#menuDlg').close(); toggleLast(true); };
   $('#helperToggle').onclick = () => $('#side').classList.toggle('open');
   $('#sideClose').onclick = () => $('#side').classList.remove('open');
   $$('.tab').forEach((t) => (t.onclick = () => {
@@ -746,6 +818,14 @@ function hostSit(to) {
   app.roster[to] = app.roster[from]; app.roster[from] = null;
   app.seat = to;
   hostChanged();
+}
+
+function endTutorial() {
+  app.host?.stop();
+  app.tutorial = null;
+  app.prefs = { suggest: store.get('suggest', true), meld: store.get('meld', true) };
+  document.body.classList.remove('is-tutorial');
+  $('#overlay').dataset.html = '';
 }
 
 function leave() {

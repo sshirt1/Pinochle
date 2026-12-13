@@ -4,7 +4,10 @@ import { suitOf, rankOf, pointsOf, teamOf, LAST_TRICK_BONUS } from './cards.js';
 export const MIN_BID = 150;
 export const BID_STEP = 10;
 export const FORCED_DEALER_BID = 170;
-export const GAME_TARGET = 1000;
+// Scores are kept the family way: each round's points are divided by 10 and rounded DOWN
+// (e.g. 257 points scores 25), and the game is played to 100.
+export const SCORE_DIVISOR = 10;
+export const GAME_TARGET = 100;
 
 // trick: array of {seat, card} in play order.
 export function trickWinnerIndex(trick, trump) {
@@ -66,7 +69,8 @@ export function scoreRound({ bidTeam, bid, meld, cardPts, tricks = [1, 1] }) {
     if (t === bidTeam && !made) gained[t] = 0;
     else gained[t] = meld[t] + cardPts[t];
   }
-  return { made, gained, meldCounted: meld };
+  const raw = gained.slice();
+  return { made, raw, gained: raw.map((g) => Math.floor(g / SCORE_DIVISOR)), meldCounted: meld };
 }
 
 // Bidding team counts first ("Bidders Out").

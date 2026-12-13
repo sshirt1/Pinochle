@@ -233,12 +233,13 @@ export function suggestBid(hand, seat, dealer, bids, opts = {}) {
 }
 
 // Near the end of the game the bid is worth more: the bidding team counts first.
-function biddersOut(seat, { scores, target = 1000 } = {}) {
+function biddersOut(seat, { scores, target = 100 } = {}) {
   if (!scores) return null;
   const us = scores[seat % 2], them = scores[1 - (seat % 2)];
-  if (us >= target - 250 && them >= target - 250) return `Bidders out: both teams are close to ${target} and the bidding team counts first — stretch to win the bid.`;
-  if (them >= target - 200) return `They're close to ${target} — winning the bid keeps them from going out, so stretch a little.`;
-  if (us >= target - 200) return `You're close to ${target} — making a bid could end it, so stretch a little.`;
+  const near = (x, frac) => x >= target - target * frac; // e.g. within 25 of 100
+  if (near(us, 0.25) && near(them, 0.25)) return `Bidders out: both teams are close to ${target} and the bidding team counts first — stretch to win the bid.`;
+  if (near(them, 0.2)) return `They're close to ${target} — winning the bid keeps them from going out, so stretch a little.`;
+  if (near(us, 0.2)) return `You're close to ${target} — making a bid could end it, so stretch a little.`;
   return null;
 }
 

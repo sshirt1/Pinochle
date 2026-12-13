@@ -43,7 +43,7 @@ button { font: inherit; cursor: pointer; }
 #home, #lobby { display: flex; align-items: center; justify-content: center; padding: 20px; background: radial-gradient(circle at 50% 30%, #1f7a50, var(--felt-dark) 70%); }
 .home-card, .lobby-card { background: var(--paper); border-radius: 18px; padding: 28px; width: min(440px, 100%); box-shadow: 0 20px 60px rgba(0,0,0,.4); text-align: center; }
 .lobby-card { width: min(720px, 100%); text-align: left; }
-.logo { font-size: 40px; letter-spacing: 6px; }
+.logo img { width: 96px; height: 96px; display: block; margin: 0 auto; }
 h1 { margin: .2em 0 .1em; font-family: Georgia, serif; }
 .tag { color: #555; margin-top: 0; }
 .field { display: block; text-align: left; font-weight: 600; margin: 1em 0; }
@@ -265,3 +265,25 @@ dialog form { text-align: right; margin-top: 10px; }
 .spark span { flex: 1; min-width: 2px; background: #1e7a4f; border-radius: 2px 2px 0 0; }
 .spark span.l { background: #c9a19c; }
 .acctbadge { color: #1e7a4f; font-size: .8em; }
+
+/* last trick viewer */
+.lasttrick-btn { position: absolute; left: 10px; bottom: 10px; z-index: 4; background: rgba(0,0,0,.45); color: #fff; border: 1px solid rgba(255,255,255,.35); border-radius: 18px; padding: 6px 12px; font-weight: 700; font-size: .85em; }
+.lasttrick-btn.on { background: var(--gold); color: #000; border-color: var(--gold); }
+.lasttrick-tag { position: absolute; left: 50%; top: calc(50% - calc(var(--cw) * 1.42 * 1.15) - 26px); transform: translateX(-50%); z-index: 4; background: var(--gold); color: #000; font-weight: 800; border-radius: 12px; padding: 3px 12px; white-space: nowrap; font-size: .85em; }
+.trick.showing-last .tslot .card { opacity: .92; }
+@media (max-width: 640px) { .lasttrick-btn { left: 6px; bottom: 6px; padding: 4px 9px; } }
+
+/* ---------- tutorial coach ---------- */
+.coach { position: absolute; left: 10px; top: 10px; width: min(380px, calc(100% - 20px)); z-index: 6;
+  background: #fffdf5; color: #222; border: 2px solid var(--gold); border-radius: 14px; padding: 10px 12px; box-shadow: 0 10px 30px rgba(0,0,0,.45); font-size: .88em; max-height: 40%; overflow: auto; }
+@media (max-width: 700px) { .coach { font-size: .8em; padding: 8px 10px; max-height: 44%; } }
+.coach.inline { position: static; transform: none; width: auto; max-height: none; box-shadow: none; margin-bottom: 12px; }
+.coach-head { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+.coach-badge { background: var(--gold); color: #000; font-size: .75em; font-weight: 800; border-radius: 8px; padding: 1px 7px; text-transform: uppercase; letter-spacing: .04em; }
+.coach-body p { margin: .35em 0; }
+.coach-body ul { margin: .3em 0; padding-left: 1.2em; }
+.coach-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.coach .red { color: #c62828; }
+.actionbar.coach-wait { visibility: hidden; }
+.coach-min { margin-left: auto; background: none; border: 0; color: #555; font-weight: 700; font-size: .85em; cursor: pointer; white-space: nowrap; }
+.coach.min .coach-body, .coach.min .coach-actions { display: none; }
