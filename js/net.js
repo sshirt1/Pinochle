@@ -76,12 +76,12 @@ export class NetHost {
 
 // ---------------------------------------------------------------- client side
 export class NetClient {
-  constructor(peer, code, { name, token, onMessage, onClose }) {
+  constructor(peer, code, { name, token, userId, onMessage, onClose }) {
     this.peer = peer;
     this.code = code;
     this.onMessage = onMessage;
     this.onClose = onClose;
-    this.name = name; this.token = token;
+    this.name = name; this.token = token; this.userId = userId;
   }
   connect() {
     return new Promise((resolve, reject) => {
@@ -93,7 +93,7 @@ export class NetClient {
       });
       conn.on('open', () => {
         clearTimeout(t);
-        conn.send({ t: 'join', name: this.name, token: this.token });
+        conn.send({ t: 'join', name: this.name, token: this.token, userId: this.userId });
         resolve();
       });
       conn.on('data', (msg) => this.onMessage(msg));

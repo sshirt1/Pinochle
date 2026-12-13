@@ -32,7 +32,7 @@ export class GameHost {
   addBot(i, notify = true) {
     const used = new Set(this.s.seats.map((x) => x.name.replace(' 🤖', '')));
     const name = BOT_NAMES.find((n) => !used.has(n)) || 'Bot';
-    Object.assign(this.s.seats[i], { type: 'bot', name: name + ' 🤖', connected: true, token: null });
+    Object.assign(this.s.seats[i], { type: 'bot', name: name + ' 🤖', connected: true, token: null, userId: null });
     if (notify) this.changed();
   }
   fillBots() {
@@ -50,6 +50,8 @@ export class GameHost {
     this.s.history = [];
     this.s.round = 0;
     this.s.gameOver = null;
+    this.s.gameId = (globalThis.crypto?.randomUUID?.() || `g-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    this.s.startedAt = Date.now();
     this.newRound();
     this.changed();
     return { ok: true };
@@ -196,7 +198,8 @@ export class GameHost {
     s.scores = [s.scores[0] + gained[0], s.scores[1] + gained[1]];
     if (made && s.highBid >= 350) s.money.bonus[bidTeam] += bidBonus(s.highBid);
     if (!made) s.money.baits[1 - bidTeam]++;
-    s.result = { bidTeam, bidder: s.highSeat, bid: s.highBid, trump: s.trump, meld: s.meldTeam.slice(), meldCounted, teamTricks, cardPts: s.cardPts.slice(), made, gained, scores: s.scores.slice() };
+    const forced = s.highSeat === s.dealer && s.bids.slice(0, 3).every((b) => b.amount === null);
+    s.result = { dealer: s.dealer, forced, bidTeam, bidder: s.highSeat, bid: s.highBid, trump: s.trump, meld: s.meldTeam.slice(), meldCounted, teamTricks, cardPts: s.cardPts.slice(), made, gained, scores: s.scores.slice() };
     s.history.push(s.result);
     this.log(made ? `${this.name(s.highSeat)}'s team made ${s.highBid}.` : `${this.name(s.highSeat)}'s team went bait on ${s.highBid}!`);
     const winner = checkWinner(s.scores, bidTeam, s.settings.target);
@@ -262,7 +265,8 @@ export class GameHost {
     const me = seat >= 0 && seat < 4 ? seat : null;
     const v = {
       phase: s.phase, mySeat: me, round: s.round, dealer: s.dealer, turn: s.turn ?? null,
-      seats: s.seats.map((x, i) => ({ name: x.name || '', type: x.type, connected: x.connected, cardCount: s.hands ? s.hands[i].length : 0, team: teamOf(i) })),
+      gameId: s.gameId || null, startedAt: s.startedAt || null,
+      seats: s.seats.map((x, i) => ({ name: x.name || '', type: x.type, connected: x.connected, userId: x.userId || null, cardCount: s.hands ? s.hands[i].length : 0, team: teamOf(i) })),
       scores: s.scores, history: s.history, settings: s.settings, log: s.log.slice(-30),
       money: s.money, gameOver: s.gameOver || null,
     };

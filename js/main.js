@@ -5,6 +5,7 @@ import { suggestBid, evaluateHand, bidPosition } from './advisor.js';
 import { GameHost, SEAT_DIRS } from './game.js';
 import { NetHost, NetClient, createPeer, randomCode, hostPeerId } from './net.js';
 import { Media } from './media.js';
+import { account, signIn, signOut, verify, reportGame, renderStats } from './account.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -67,7 +68,7 @@ function startSolo() {
   app.seat = 0;
   document.body.classList.add('is-host');
   app.host = new GameHost({ onChange: () => hostChanged() });
-  app.host.setSeat(0, { type: 'human', name: myName(), token: store.get('token'), connected: true });
+  app.host.setSeat(0, { type: 'human', name: myName(), token: store.get('token'), connected: true, userId: account.user?.id || null });
   app.host.fillBots();
   app.host.start();
   show('game');
@@ -87,7 +88,7 @@ async function startHost() {
     app.mode = 'host'; app.seat = 0; app.peer = peer; app.code = code;
     document.body.classList.add('is-host');
     app.host = new GameHost({ onChange: () => hostChanged() });
-    app.host.setSeat(0, { type: 'human', name: myName(), token: store.get('token'), connected: true });
+    app.host.setSeat(0, { type: 'human', name: myName(), token: store.get('token'), connected: true, userId: account.user?.id || null });
     app.roster[0] = { peerId: peer.id, cam: false, mic: false };
     app.net = new NetHost(peer, code, {
       onJoin: hostOnJoin,
@@ -105,9 +106,10 @@ async function startHost() {
 function hostOnJoin(conn, msg) {
   const g = app.host;
   const name = String(msg.name || 'Player').slice(0, 16);
+  const userId = Number(msg.userId) > 0 ? Number(msg.userId) : null;
   let seat = g.seatOfToken(msg.token);
   if (seat >= 0) {
-    g.setSeat(seat, { connected: true, name });
+    g.setSeat(seat, { connected: true, name, userId: userId || g.s.seats[seat].userId || null });
   } else {
     if (g.s.phase !== 'lobby') {
       // allow taking over a computer seat mid-game
@@ -118,7 +120,7 @@ function hostOnJoin(conn, msg) {
       if (seat < 0) seat = g.s.seats.findIndex((x) => x.type === 'bot');
       if (seat < 0) return { error: 'That game is full.' };
     }
-    g.setSeat(seat, { type: 'human', name, token: msg.token, connected: true });
+    g.setSeat(seat, { type: 'human', name, token: msg.token, connected: true, userId });
   }
   app.roster[seat] = { peerId: conn.peer, cam: false, mic: false };
   sysChat(`${name} joined.`);
@@ -194,7 +196,7 @@ async function startClient(code) {
     app.peer = peer; app.code = code; app.mode = 'client';
     document.body.classList.remove('is-host');
     app.net = new NetClient(peer, code, {
-      name: myName(), token: store.get('token'),
+      name: myName(), token: store.get('token'), userId: account.user?.id || null,
       onMessage: clientOnMessage,
       onClose: () => { if (app.mode === 'client') { toast('Lost connection to the host.', 8000); showLobbyMsg('Disconnected from the host. Reload the page and rejoin with the same code to get your seat back.'); } },
     });
@@ -298,6 +300,10 @@ function render() {
   renderMediaButtons();
   if (v.phase === 'lobby') { renderLobby(v); show('lobby'); renderVideos(); return; }
   show('game');
+  if (v.phase === 'gameOver' && account.user && !app.reported?.has(v.gameId)) {
+    (app.reported ||= new Set()).add(v.gameId);
+    reportGame(v, app.mode === 'solo' ? 'solo' : 'online').then((ok) => { if (ok) toast('Game saved to your stats.'); });
+  }
   renderTop(v);
   renderPlates(v);
   renderTrick(v);
@@ -341,7 +347,7 @@ function renderLobby(v) {
       body += '</div>';
     } else {
       const r = app.roster?.[seat];
-      body += `<div class="avatar">${esc(x.name.slice(0, 2).toUpperCase())}</div><div class="who">${esc(x.name)}${seat === app.seat ? ' (you)' : ''}</div><div class="muted">${seat === 0 && app.mode !== 'solo' ? 'Host' : 'Player'} ${r?.cam ? '📷' : ''}${r?.mic ? '🎤' : ''}</div>`;
+      body += `<div class="avatar">${esc(x.name.slice(0, 2).toUpperCase())}</div><div class="who">${esc(x.name)}${seat === app.seat ? ' (you)' : ''}</div>${x.userId ? '<div class="acctbadge">✓ stats tracked</div>' : ''}<div class="muted">${seat === 0 && app.mode !== 'solo' ? 'Host' : 'Player'} ${r?.cam ? '📷' : ''}${r?.mic ? '🎤' : ''}</div>`;
     }
     el.innerHTML = body;
   });
@@ -644,7 +650,8 @@ function renderOverlay(v) {
       const us = g.winner === teamOf(app.seat);
       html += `<h3>${us ? '🎉 You win!' : 'You lose.'} ${esc(teamLabel(v, g.winner))} reach ${v.settings.target}${g.bidderOut ? ' (bidders out!)' : ''}.</h3>`;
       html += `<p>Each winner collects <b>$${g.perPlayer.toFixed(2)}</b> from an opponent: $1.50 base${g.bonus ? ` + $${g.bonus.toFixed(2)} big-bid bonus` : ''}${g.baits ? ` + $${g.baits.toFixed(2)} for setting them bait ${g.baits}×` : ''}.</p>`;
-      html += `<div class="actions">${app.mode !== 'client' ? '<button class="btn primary" data-newgame>New game</button>' : '<span class="muted">Waiting for the host to start a new game…</span>'}</div>`;
+      html += `<div class="actions">${account.enabled ? `<button class="btn" data-stats>${account.user ? 'View stats' : 'Stats'}</button>` : ''}${app.mode !== 'client' ? '<button class="btn primary" data-newgame>New game</button>' : '<span class="muted">Waiting for the host to start a new game…</span>'}</div>`;
+      if (account.enabled && !account.user) html += '<p class="muted">Sign in from the home screen to have your games recorded.</p>';
     } else {
       const ready = v.ready.includes(app.seat);
       html += `<div class="actions"><span class="muted">${ready ? `Waiting for ${4 - v.ready.length} player(s)…` : ''}</span><button class="btn primary" data-ready ${ready ? 'disabled' : ''}>Next hand</button></div>`;
@@ -671,6 +678,7 @@ function initEvents() {
     if (!b) return;
     if (b.hasAttribute('data-ready')) send({ type: 'ready' });
     if (b.hasAttribute('data-newgame')) { app.host.start(); }
+    if (b.hasAttribute('data-stats')) openStats();
   });
   $('#lobby').addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -748,11 +756,54 @@ function leave() {
   location.reload();
 }
 
+// ====================================================================== accounts
+function renderAccount() {
+  const box = $('#acctBox');
+  if (!account.enabled) { box.classList.add('hidden'); return; }
+  if (account.user) {
+    box.innerHTML = `Signed in as <b>${esc(account.user.name)}</b> <button class="btn small" id="myStats">My stats</button> <button class="btn small" id="signOutBtn">Sign out</button>`;
+    $('#myStats').onclick = openStats;
+    $('#signOutBtn').onclick = async () => { await signOut(); renderAccount(); };
+    if (!$('#nameInput').value) $('#nameInput').value = account.user.name.slice(0, 16);
+  } else {
+    box.innerHTML = '<span class="muted">Playing as a guest — games aren\'t recorded.</span> <button class="btn small primary" id="signOpen">Sign in / create account</button> <button class="btn small" id="allStats">Stats</button>';
+    $('#signOpen').onclick = () => { $('#signMsg').textContent = ''; $('#signName').value = $('#nameInput').value; $('#signDlg').showModal(); };
+    $('#allStats').onclick = openStats;
+  }
+}
+function openStats() {
+  $('#menuDlg').close();
+  $('#statsDlg').showModal();
+  renderStats($('#statsBody'), account.user?.id || null);
+}
+async function doSign(create) {
+  $('#signMsg').textContent = '';
+  try {
+    const u = await signIn($('#signName').value, $('#signPin').value, create);
+    $('#signDlg').close();
+    $('#signPin').value = '';
+    $('#nameInput').value = u.name.slice(0, 16);
+    store.set('name', u.name.slice(0, 16));
+    toast(create ? `Welcome, ${u.name}! Your games will be recorded.` : `Signed in as ${u.name}.`);
+    renderAccount();
+  } catch (e) { $('#signMsg').textContent = e.message; }
+}
+function initAccount() {
+  $('#signForm').onsubmit = (e) => { e.preventDefault(); doSign(false); };
+  $('#signCreate').onclick = () => doSign(true);
+  $$('#signDlg [data-close]').forEach((b) => (b.onclick = () => $('#signDlg').close()));
+  $('#statsBtnMenu').onclick = openStats;
+  $('#statsBtnMenu').classList.toggle('hidden', !account.enabled);
+  renderAccount();
+  verify().then(renderAccount);
+}
+
 // expose for debugging / automated tests
 window.__pinochle = app;
 
 initHome();
 initEvents();
+initAccount();
 renderMediaButtons();
 // Auto-join if opened with an invite link and a saved name.
 if (new URLSearchParams(location.search).get('room') && store.get('name', '')) {

@@ -17,6 +17,7 @@
     <div class="logo"><span>♠</span><span class="red">♥</span><span>♣</span><span class="red">♦</span></div>
     <h1>Clabyosh Pinochle</h1>
     <p class="tag">Four-handed partnership pinochle — the family way. Bid once around, dealer bids last.</p>
+    <div id="acctBox" class="acct"></div>
     <label class="field">Your name
       <input id="nameInput" maxlength="16" placeholder="e.g. Gramps" autocomplete="nickname">
     </label>
@@ -151,8 +152,29 @@
     <button class="btn" data-open="rulesDlg">How to play &amp; house rules</button>
     <button class="btn" id="lastTrickBtn">Show last trick</button>
     <button class="btn host-only" id="newGameBtn">Restart game (new deal, scores reset)</button>
+    <button class="btn" id="statsBtnMenu">Player stats</button>
     <button class="btn danger" id="quitBtn">Leave game</button>
   </div>
+  <form method="dialog"><button class="btn">Close</button></form>
+</dialog>
+
+<dialog id="signDlg">
+  <h3>Your account</h3>
+  <p class="muted">An account keeps your record, your record with each partner, and your winnings across games and devices. Pick a name and a PIN (4+ characters) that you'll remember.</p>
+  <form id="signForm" method="dialog" style="text-align:left">
+    <label class="field">Name<input id="signName" maxlength="20" autocomplete="username" required></label>
+    <label class="field">PIN or password<input id="signPin" type="password" minlength="4" maxlength="64" autocomplete="current-password" required></label>
+    <p id="signMsg" class="msg"></p>
+    <div class="actions" style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="button" class="btn" id="signCreate">Create account</button>
+      <button type="submit" class="btn primary" id="signIn">Sign in</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="statsDlg" class="statsdlg">
+  <div id="statsBody"></div>
   <form method="dialog"><button class="btn">Close</button></form>
 </dialog>
 
