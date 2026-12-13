@@ -691,8 +691,8 @@ function initEvents() {
   $$('[data-media]').forEach((b) => (b.onclick = () => toggleMedia(b.dataset.media)));
   $$('[data-open]').forEach((b) => (b.onclick = () => { $('#menuDlg').close(); $('#' + b.dataset.open).showModal(); }));
   $('#menuBtn').onclick = () => $('#menuDlg').showModal();
-  $('#quitBtn').onclick = () => { if (confirm('Leave this game?')) leave(); };
-  $('#newGameBtn').onclick = () => { if (confirm('Restart the game? Scores reset.')) { app.host.start(); $('#menuDlg').close(); } };
+  $('#quitBtn').onclick = (e) => confirmTap(e.currentTarget, 'Tap again to leave', leave);
+  $('#newGameBtn').onclick = (e) => confirmTap(e.currentTarget, 'Tap again to restart', () => { app.host.start(); $('#menuDlg').close(); });
   $('#lastTrickBtn').onclick = () => {
     const lt = app.view?.lastTrick;
     $('#menuDlg').close();
@@ -719,6 +719,13 @@ function initEvents() {
     else addChat({ seat: app.seat, name: 'You', text });
   };
   if (matchMedia('(min-width: 1001px)').matches) $('#side').classList.add('open');
+}
+
+// Two-tap confirmation (window.confirm is blocked in some embedded viewers).
+function confirmTap(btn, prompt, fn) {
+  if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; fn(); return; }
+  btn.dataset.label = btn.textContent; btn.dataset.armed = '1'; btn.textContent = prompt;
+  setTimeout(() => { if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; } }, 3000);
 }
 
 function hostSit(to) {
