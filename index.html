@@ -29,6 +29,7 @@
       <div class="join-row">
         <input id="codeInput" maxlength="5" placeholder="CODE" autocapitalize="characters" autocomplete="off">
         <button id="joinBtn" class="btn big">Join game</button>
+        <button id="watchBtn" class="btn big" title="Watch without taking a seat">Watch</button>
       </div>
     </div>
     <button class="linklike" data-open="rulesDlg">How to play &amp; house rules</button>
@@ -56,6 +57,7 @@
       <div class="lseat" data-seat="3"></div>
       <div class="lseat" data-seat="0"></div>
     </div>
+    <div id="lobbyWatchers" class="watchers lobby-w hidden"></div>
     <div class="media-row">
       <span class="muted">Optional:</span>
       <button class="btn small media-cam" data-media="cam">📷 Camera off</button>
@@ -100,6 +102,7 @@
         <button id="lastTrickToggle" class="lasttrick-btn hidden" title="Show the last trick">↺ Last trick</button>
         <div id="lastTrickTag" class="lasttrick-tag hidden"></div>
         <div id="coach" class="coach hidden" aria-live="polite"></div>
+        <div id="gameWatchers" class="watchers game-w hidden"></div>
       </div>
       <div id="actionBar" class="actionbar"></div>
       <div id="hand" class="hand"></div>

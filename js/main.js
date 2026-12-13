@@ -27,6 +27,8 @@ const app = {
   peer: null,
   code: null,
   roster: [null, null, null, null], // per seat {peerId, cam, mic}
+  watchers: [],         // spectators {id, name, peerId, cam, mic, token, userId}; ids start at 4
+  nextWatch: 4,
   chat: [],
   prefs: { suggest: store.get('suggest', true), meld: store.get('meld', true) },
   selected: null,
@@ -35,6 +37,10 @@ const app = {
 };
 
 // ====================================================================== screens
+const isWatching = () => app.seat >= 4;
+// The seat the table is drawn from: your own, or South when you're watching.
+const pov = () => (app.seat >= 0 && app.seat < 4 ? app.seat : 0);
+
 function show(id) {
   $$('.screen').forEach((s) => s.classList.toggle('hidden', s.id !== id));
 }
@@ -61,6 +67,7 @@ function initHome() {
   $('#tutorialBtn').onclick = startTutorial;
   $('#hostBtn').onclick = startHost;
   $('#joinBtn').onclick = () => startClient($('#codeInput').value.trim().toUpperCase());
+  $('#watchBtn').onclick = () => startClient($('#codeInput').value.trim().toUpperCase(), { watch: true });
   $('#codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#joinBtn').click(); });
 }
 
@@ -147,18 +154,21 @@ function hostOnJoin(conn, msg) {
   const name = String(msg.name || 'Player').slice(0, 16);
   const userId = typeof msg.userId === 'string' && /^[0-9a-f-]{36}$/i.test(msg.userId) ? msg.userId : null;
   let seat = g.seatOfToken(msg.token);
+  const free = g.s.phase === 'lobby'
+    ? [g.s.seats.findIndex((x) => x.type === 'open'), g.s.seats.findIndex((x) => x.type === 'bot')].find((i) => i >= 0)
+    : g.s.seats.findIndex((x) => x.type === 'bot');
+  if (seat < 0 && (msg.watch || free === undefined || free < 0)) {
+    // Spectator: sees the table (never anyone's cards) and can talk on camera/mic.
+    const id = app.nextWatch++;
+    app.watchers.push({ id, name, peerId: conn.peer, cam: false, mic: false, token: msg.token, userId });
+    sysChat(`${name} is watching.`);
+    setTimeout(() => app.media?.recall(conn.peer), 800);
+    return { seat: id };
+  }
   if (seat >= 0) {
     g.setSeat(seat, { connected: true, name, userId: userId || g.s.seats[seat].userId || null });
   } else {
-    if (g.s.phase !== 'lobby') {
-      // allow taking over a computer seat mid-game
-      seat = g.s.seats.findIndex((x) => x.type === 'bot');
-      if (seat < 0) return { error: 'That game is full.' };
-    } else {
-      seat = g.s.seats.findIndex((x) => x.type === 'open');
-      if (seat < 0) seat = g.s.seats.findIndex((x) => x.type === 'bot');
-      if (seat < 0) return { error: 'That game is full.' };
-    }
+    seat = free; // an open seat in the lobby, or take over a computer player
     g.setSeat(seat, { type: 'human', name, token: msg.token, connected: true, userId });
   }
   app.roster[seat] = { peerId: conn.peer, cam: false, mic: false };
@@ -167,8 +177,33 @@ function hostOnJoin(conn, msg) {
   return { seat };
 }
 
+function watcherOf(id) { return app.watchers.find((w) => w.id === id); }
+
+// A spectator takes a seat: any open seat in the lobby, or a computer player's seat at any time.
+function watcherSit(w, to, conn) {
+  const g = app.host;
+  const x = g.s.seats[to];
+  if (!x || !(x.type === 'bot' || (x.type === 'open' && g.s.phase === 'lobby'))) return false;
+  g.s.seats[to] = { type: 'human', name: w.name, token: w.token, connected: true, userId: w.userId };
+  app.roster[to] = { peerId: w.peerId, cam: w.cam, mic: w.mic };
+  app.watchers = app.watchers.filter((y) => y !== w);
+  if (conn) app.net.setSeat(conn, to);
+  sysChat(`${w.name} sat down as ${SEAT_DIRS[to]}.`);
+  hostChanged();
+  return true;
+}
+
 function hostOnMessage(seat, msg, conn) {
   const g = app.host;
+  if (seat >= 4) {
+    const w = watcherOf(seat);
+    if (!w) return;
+    if (msg.t === 'sit') { if (!watcherSit(w, Number(msg.seat), conn)) app.net.sendConn(conn, { t: 'error', error: 'That seat is not free.' }); }
+    else if (msg.t === 'media') { w.cam = !!msg.cam; w.mic = !!msg.mic; hostChanged(); }
+    else if (msg.t === 'chat') addChat({ seat, name: `${w.name} (watching)`, text: String(msg.text || '').slice(0, 200) });
+    else if (msg.t === 'action') app.net.sendConn(conn, { t: 'error', error: 'You are watching. Take a free seat to play.' });
+    return;
+  }
   switch (msg.t) {
     case 'action': {
       const r = g.act(seat, msg.action || {});
@@ -199,6 +234,13 @@ function hostOnMessage(seat, msg, conn) {
 
 function hostOnLeave(seat) {
   const g = app.host;
+  if (seat >= 4) {
+    const w = watcherOf(seat);
+    app.watchers = app.watchers.filter((y) => y.id !== seat);
+    if (w) sysChat(`${w.name} stopped watching.`);
+    hostChanged();
+    return;
+  }
   const name = g.s.seats[seat].name;
   if (g.s.phase === 'lobby') g.setSeat(seat, { type: 'open', name: '', token: null, connected: false });
   else g.setSeat(seat, { connected: false });
@@ -218,14 +260,15 @@ function sysChat(text) { addChat({ sys: true, text }); }
 function hostChanged() {
   const g = app.host;
   if (app.mode === 'host' && app.net) {
-    app.net.broadcast((seat) => ({ t: 'state', seat, view: g.view(seat), roster: app.roster, code: app.code }));
+    const watchers = app.watchers.map(({ id, name, peerId, cam, mic }) => ({ id, name, peerId, cam, mic }));
+    app.net.broadcast((seat) => ({ t: 'state', seat, view: g.view(seat), roster: app.roster, watchers, code: app.code }));
   }
   app.view = g.view(app.seat);
   render();
 }
 
 // ====================================================================== client
-async function startClient(code) {
+async function startClient(code, { watch = false } = {}) {
   $('#homeMsg').textContent = '';
   if (!/^[A-Z0-9]{5}$/.test(code)) { $('#homeMsg').textContent = 'Enter the 5-letter game code.'; return; }
   const btn = $('#joinBtn');
@@ -235,7 +278,7 @@ async function startClient(code) {
     app.peer = peer; app.code = code; app.mode = 'client';
     document.body.classList.remove('is-host');
     app.net = new NetClient(peer, code, {
-      name: myName(), token: store.get('token'), userId: account.user?.id || null,
+      name: myName(), token: store.get('token'), userId: account.user?.id || null, watch,
       onMessage: clientOnMessage,
       onClose: () => { if (app.mode === 'client') { toast('Lost connection to the host.', 8000); showLobbyMsg('Disconnected from the host. Reload the page and rejoin with the same code to get your seat back.'); } },
     });
@@ -250,9 +293,11 @@ async function startClient(code) {
 
 function clientOnMessage(msg) {
   switch (msg.t) {
-    case 'welcome': app.seat = msg.seat; break;
+    case 'welcome':
+      if (msg.seat >= 4 && app.seat === 0 && !app.toldWatching) { app.toldWatching = true; toast('You are watching. You can talk on camera and mic, and take a seat if one opens up.', 6000); }
+      app.seat = msg.seat; break;
     case 'state':
-      app.seat = msg.seat; app.view = msg.view; app.roster = msg.roster; app.code = msg.code;
+      app.seat = msg.seat; app.view = msg.view; app.roster = msg.roster; app.watchers = msg.watchers || []; app.code = msg.code;
       render();
       break;
     case 'error':
@@ -268,6 +313,7 @@ function clientOnMessage(msg) {
 
 // ====================================================================== actions
 function send(action) {
+  if (isWatching()) { toast('You are watching. Take a free seat to play.'); return; }
   if (app.mode === 'client') { app.net.send({ t: 'action', action }); return; }
   const r = app.host.act(app.seat, action);
   if (!r.ok) toast(r.error, 4500);
@@ -303,7 +349,7 @@ function renderVideos() {
   if (!app.view) return;
   const lobby = app.view.phase === 'lobby';
   for (let seat = 0; seat < 4; seat++) {
-    const rel = (seat - app.seat + 4) % 4;
+    const rel = (seat - pov() + 4) % 4;
     const av = lobby ? $(`.lseat[data-seat="${seat}"] .avatar`) : $(`.plate[data-rel="${rel}"] .avatar`);
     if (!av) { const v = videoEls.get(seat); if (v && lobby) { v.remove(); } continue; }
     let stream = null; const r = app.roster?.[seat];
@@ -329,7 +375,50 @@ function renderVideos() {
     if (micOn && !dot) { dot = document.createElement('span'); dot.className = 'mic-dot'; dot.textContent = '🎤'; av.appendChild(dot); }
     if (!micOn && dot) dot.remove();
   }
-  if (app.media && app.roster) app.media.setTargets(app.roster.map((r, i) => (i !== app.seat && r ? r.peerId : null)));
+  renderWatchers();
+  if (app.media && app.roster) app.media.setTargets([...app.roster.map((r) => r?.peerId), ...app.watchers.map((w) => w.peerId)]);
+}
+
+// Spectators: small tiles with their camera (or initials) along the side of the table.
+const watchVideoEls = new Map(); // watcher id -> <video>
+function renderWatchers() {
+  const v = app.view;
+  const lobby = v?.phase === 'lobby';
+  const box = lobby ? $('#lobbyWatchers') : $('#gameWatchers');
+  const other = lobby ? $('#gameWatchers') : $('#lobbyWatchers');
+  other.innerHTML = ''; other.classList.add('hidden');
+  const list = app.watchers || [];
+  box.classList.toggle('hidden', !list.length);
+  const ids = new Set(list.map((w) => w.id));
+  for (const [id, el] of watchVideoEls) if (!ids.has(id)) { el.srcObject = null; el.remove(); watchVideoEls.delete(id); }
+  // build / reuse tiles
+  const tiles = new Map([...box.querySelectorAll('.wtile')].map((t) => [Number(t.dataset.id), t]));
+  for (const [id, t] of tiles) if (!ids.has(id)) t.remove();
+  if (list.length && !box.querySelector('.wlabel')) box.insertAdjacentHTML('afterbegin', '<div class="wlabel">👁 Watching</div>');
+  for (const w of list) {
+    let t = tiles.get(w.id);
+    if (!t) {
+      t = document.createElement('div'); t.className = 'wtile'; t.dataset.id = w.id;
+      t.innerHTML = '<div class="avatar wav"><span class="initials"></span></div><div class="wname"></div>';
+      box.appendChild(t);
+    }
+    const me = w.id === app.seat;
+    $('.initials', t).textContent = w.name.replace(/[^\p{L}\p{N} ]/gu, '').split(' ').filter(Boolean).map((x) => x[0]).join('').slice(0, 2).toUpperCase() || '?';
+    $('.wname', t).textContent = w.name + (me ? ' (you)' : '') + (w.mic || (me && app.media?.mic) ? ' 🎤' : '');
+    const stream = me ? (app.media?.cam ? app.media.local : null) : app.media?.remote.get(w.peerId) || null;
+    const av = $('.avatar', t);
+    const hasVideo = !!(stream && stream.getVideoTracks().length && (me || w.cam));
+    let el = watchVideoEls.get(w.id);
+    if (stream) {
+      if (!el) { el = document.createElement('video'); el.autoplay = true; el.playsInline = true; el.setAttribute('playsinline', ''); watchVideoEls.set(w.id, el); }
+      el.muted = me;
+      el.classList.toggle('mirror', me);
+      if (el.srcObject !== stream) { el.srcObject = stream; el.play().catch(() => {}); }
+      if (el.parentElement !== av) { av.appendChild(el); el.play().catch(() => {}); }
+      el.style.display = hasVideo ? '' : 'none';
+    } else if (el) { el.srcObject = null; el.remove(); watchVideoEls.delete(w.id); }
+    av.classList.toggle('has-video', hasVideo);
+  }
 }
 
 // ====================================================================== render
@@ -401,7 +490,7 @@ function renderLobby(v) {
 function showLobbyMsg(m) { $('#lobbyMsg').textContent = m; }
 
 function renderTop(v) {
-  $('#scoreBox').innerHTML = [0, 1].map((t) => `<div class="sc" style="border-color:var(--t${t})" title="${esc(teamLabel(v, t))}">${t === teamOf(app.seat) ? 'Us' : 'Them'}<b>${v.scores[t]}</b></div>`).join('');
+  $('#scoreBox').innerHTML = [0, 1].map((t) => `<div class="sc" style="border-color:var(--t${t})" title="${esc(teamLabel(v, t))}">${isWatching() ? `Team ${t + 1}` : t === teamOf(app.seat) ? 'Us' : 'Them'}<b>${v.scores[t]}</b></div>`).join('');
   let info = `Round ${v.round} · Dealer: <b>${esc(seatName(v, v.dealer))}</b>`;
   if (v.highBid && v.phase !== 'bidding') info += ` · Bid <b>${v.highBid}</b> by ${esc(seatName(v, v.highSeat))}`;
   if (v.trump !== null && v.trump !== undefined) info += ` · Trump <span class="trumpbig ${isRed(v.trump) ? 'red' : ''}" style="${isRed(v.trump) ? 'color:#ff8a80' : ''}">${SUIT_SYMBOLS[v.trump]}</span>`;
@@ -416,7 +505,7 @@ function lastBidOf(v, seat) {
 
 function renderPlates(v) {
   for (let seat = 0; seat < 4; seat++) {
-    const rel = (seat - app.seat + 4) % 4;
+    const rel = (seat - pov() + 4) % 4;
     const el = $(`.plate[data-rel="${rel}"]`);
     if (!el.dataset.built) {
       el.innerHTML = '<div class="avatar"><span class="initials"></span></div><div class="pinfo"><div class="pname"></div><div class="pstat"></div></div><div class="bubble hidden"></div>';
@@ -480,7 +569,7 @@ function renderTrick(v) {
     msg = '';
   }
   for (const t of trick) {
-    const rel = (t.seat - app.seat + 4) % 4;
+    const rel = (t.seat - pov() + 4) % 4;
     const slot = $(`.tslot[data-rel="${rel}"]`);
     slot.innerHTML = cardHTML(t.card, suitOf(t.card) === v.trump ? 'trumpc' : '');
     if (t.seat === winner) slot.classList.add('win');
@@ -563,7 +652,10 @@ function illegalReason(v, c) {
 function renderAction(v) {
   const bar = $('#actionBar');
   let html = '';
-  if (v.phase === 'bidding' && v.turn === app.seat) {
+  if (isWatching()) {
+    html += '<span class="prompt">👁 You are watching</span>';
+    v.seats.forEach((x, i) => { if (x.type === 'bot') html += `<button class="btn small" data-takeseat="${i}">Play ${esc(SEAT_DIRS[i])}'s seat</button>`; });
+  } else if (v.phase === 'bidding' && v.turn === app.seat) {
     const min = v.minBid;
     const sug = app.prefs.suggest ? suggestBid(v.hand, app.seat, v.dealer, v.bids, { scores: v.scores, target: v.settings.target }) : null;
     const amounts = [];
@@ -600,6 +692,10 @@ function meldListHTML(m, trump) {
 function renderHelper(v) {
   const body = $('#helperBody');
   let html = '';
+  if (isWatching()) {
+    body.innerHTML = '<div class="hbox"><h4>You are watching</h4><div class="muted">You can see the table, the meld and the score, but nobody\'s cards. Use the 📷 and 🎤 buttons to talk with the players, and Table talk to chat. If a computer player\'s seat is free, you can take it from the bar under the table.</div></div>';
+    return;
+  }
   const hand = v.hand || [];
   const pos = bidPosition(app.seat, v.dealer);
   const posNames = ['1st to bid (left of dealer) — your bid signals your partner', '2nd to bid (dealer\'s partner) — your bid signals the dealer', '3rd to bid (right of dealer) — bid to win, using partner\'s signal', 'Dealer — you bid last'];
@@ -639,7 +735,7 @@ function renderHelper(v) {
     if (v.phase === 'play') {
       html += '<div class="hbox"><h4>Everyone\'s meld (remember it!)</h4>';
       for (let i = 1; i < 4; i++) {
-        const seat = (app.seat + i) % 4;
+        const seat = (pov() + i) % 4;
         html += `<details><summary><b class="t${teamOf(seat)}">${esc(seatName(v, seat))}</b> — ${v.melds[seat].total}</summary>${meldListHTML(v.melds[seat])}</details>`;
       }
       html += '</div>';
@@ -672,6 +768,10 @@ function renderChat() {
   $('#chatLog').scrollTop = 1e9;
 }
 
+function readyBtn(ready, label) {
+  return isWatching() ? '' : `<button class="btn primary" data-ready ${ready ? 'disabled' : ''}>${label}</button>`;
+}
+
 function renderOverlay(v) {
   const o = $('#overlay');
   let html = '';
@@ -680,12 +780,12 @@ function renderOverlay(v) {
     html += `<div class="ocard">${coachInline}<h2>Meld — trump is <span class="${isRed(v.trump) ? 'red' : ''}">${SUIT_SYMBOLS[v.trump]} ${SUIT_NAMES[v.trump]}</span></h2>`;
     html += `<p class="muted">${esc(seatName(v, v.highSeat))} bid ${v.highBid}. Bidding team meld: <b>${v.meldTeam[v.bidTeam]}</b> → needs <b>${Math.max(0, v.highBid - v.meldTeam[v.bidTeam])}</b> of the 250 card points.</p><div class="meldgrid">`;
     for (let i = 0; i < 4; i++) {
-      const seat = (app.seat + i) % 4;
+      const seat = (pov() + i) % 4;
       html += `<div class="hbox team${teamOf(seat)}"><h4><span>${esc(seatName(v, seat))}${seat === app.seat ? ' (you)' : ''}</span><span class="tot">${v.melds[seat].total}</span></h4>${meldListHTML(v.melds[seat])}</div>`;
     }
     html += `</div><p>Team meld — <b class="t0">${esc(teamLabel(v, 0))}: ${v.meldTeam[0]}</b> · <b class="t1">${esc(teamLabel(v, 1))}: ${v.meldTeam[1]}</b></p>`;
     const ready = v.ready.includes(app.seat);
-    html += `<div class="actions"><span class="muted">${ready ? `Waiting for ${4 - v.ready.length} player(s)…` : ''}</span><button class="btn primary" data-ready ${ready ? 'disabled' : ''}>Play cards</button></div></div>`;
+    html += `<div class="actions"><span class="muted">${ready ? `Waiting for ${4 - v.ready.length} player(s)…` : ''}</span>${readyBtn(ready, 'Play cards')}</div></div>`;
   } else if (v.phase === 'roundEnd' || v.phase === 'gameOver') {
     const r = v.result;
     html += `<div class="ocard">${coachInline}<h2>${v.phase === 'gameOver' ? 'Game over' : `Round ${v.round} result`}</h2>`;
@@ -704,13 +804,13 @@ function renderOverlay(v) {
     } else if (v.phase === 'gameOver') {
       const g = v.gameOver;
       const us = g.winner === teamOf(app.seat);
-      html += `<h3>${us ? '🎉 You win!' : 'You lose.'} ${esc(teamLabel(v, g.winner))} reach ${v.settings.target}${g.bidderOut ? ' (bidders out!)' : ''}.</h3>`;
+      html += `<h3>${isWatching() ? '' : us ? '🎉 You win!' : 'You lose.'} ${esc(teamLabel(v, g.winner))} reach ${v.settings.target}${g.bidderOut ? ' (bidders out!)' : ''}.</h3>`;
       html += `<p>Each winner collects <b>$${g.perPlayer.toFixed(2)}</b> from an opponent: $1.50 base${g.bonus ? ` + $${g.bonus.toFixed(2)} big-bid bonus` : ''}${g.baits ? ` + $${g.baits.toFixed(2)} for setting them bait ${g.baits}×` : ''}.</p>`;
       html += `<div class="actions">${account.enabled ? `<button class="btn" data-stats>${account.user ? 'View stats' : 'Stats'}</button>` : ''}${app.mode !== 'client' ? '<button class="btn primary" data-newgame>New game</button>' : '<span class="muted">Waiting for the host to start a new game…</span>'}</div>`;
       if (account.enabled && !account.user) html += '<p class="muted">Sign in from the home screen to have your games recorded.</p>';
     } else {
       const ready = v.ready.includes(app.seat);
-      html += `<div class="actions"><span class="muted">${ready ? `Waiting for ${4 - v.ready.length} player(s)…` : ''}</span><button class="btn primary" data-ready ${ready ? 'disabled' : ''}>Next hand</button></div>`;
+      html += `<div class="actions"><span class="muted">${ready ? `Waiting for ${4 - v.ready.length} player(s)…` : ''}</span>${readyBtn(ready, 'Next hand')}</div>`;
     }
     html += '</div>';
   }
@@ -728,6 +828,7 @@ function initEvents() {
     else if (b.dataset.bid) send({ type: 'bid', amount: Number(b.dataset.bid) });
     else if (b.hasAttribute('data-custom')) send({ type: 'bid', amount: Number($('#customBid').value) });
     else if (b.dataset.trump) send({ type: 'trump', suit: Number(b.dataset.trump) });
+    else if (b.dataset.takeseat) app.net?.send({ t: 'sit', seat: Number(b.dataset.takeseat) });
   });
   $('#overlay').addEventListener('click', (e) => {
     const b = e.target.closest('button');

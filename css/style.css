@@ -49,7 +49,8 @@ h1 { margin: .2em 0 .1em; font-family: Georgia, serif; }
 .field { display: block; text-align: left; font-weight: 600; margin: 1em 0; }
 .field input, .join-row input, #shareLink, .chatform input, .bid-custom input { width: 100%; font: inherit; padding: .6em .8em; border-radius: 10px; border: 1px solid #c9c3b4; margin-top: .3em; background: #fff; }
 .home-actions { display: grid; gap: 10px; }
-.join-row { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
+.join-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.join-row input { grid-column: 1 / -1; }
 .join-row input { text-transform: uppercase; text-align: center; letter-spacing: 4px; font-weight: 700; margin: 0; }
 
 /* ---------------- lobby ---------------- */
@@ -287,3 +288,15 @@ dialog form { text-align: right; margin-top: 10px; }
 .actionbar.coach-wait { visibility: hidden; }
 .coach-min { margin-left: auto; background: none; border: 0; color: #555; font-weight: 700; font-size: .85em; cursor: pointer; white-space: nowrap; }
 .coach.min .coach-body, .coach.min .coach-actions { display: none; }
+
+/* ---------- spectators ---------- */
+.watchers { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
+.watchers.game-w { position: absolute; right: 10px; top: 10px; z-index: 5; flex-direction: column; align-items: center; max-height: calc(100% - 20px); overflow: auto; }
+.watchers.lobby-w { justify-content: center; margin: 10px 0; }
+.wlabel { color: #fff; font-size: .75em; font-weight: 800; background: rgba(0,0,0,.45); border-radius: 10px; padding: 2px 8px; }
+.lobby-w .wlabel { color: #333; background: #eee; align-self: center; }
+.wtile { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 64px; }
+.wtile .avatar.wav { width: 48px; height: 48px; font-size: .9em; }
+.wname { font-size: .7em; color: #fff; text-align: center; line-height: 1.1; word-break: break-word; text-shadow: 0 1px 2px #000; }
+.lobby-w .wname { color: #333; text-shadow: none; }
+.wtile .avatar.wav.has-video { width: 64px; height: 48px; border-radius: 10px; }

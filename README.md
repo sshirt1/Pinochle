@@ -13,6 +13,10 @@ You can play it in the browser on a phone or a computer:
 - **Online**: one person hosts a room and shares a link. Up to 4 people join from their
   own phones or computers. Empty seats can be filled with computer players. For example,
   two people sitting South and North can partner up against two bots.
+- **Spectators**: anyone with the code or link can tap **Watch**, even when all four seats are
+  taken. Spectators see the table, meld and score (never anyone's cards), can chat, and can
+  turn on their camera and mic to talk with the players. A spectator can take a computer
+  player's seat at any time, or an open seat in the lobby.
 - **Camera and mic (optional)**: turn on your camera and your video shows in place of
   your avatar at the table. Turn on your mic to talk to the table.
 - **Helper panel** (💡), with two switches you can turn on or off:
@@ -54,7 +58,7 @@ Video and audio also go directly between players.
 - The host must **keep their tab open**. If the host leaves, the game ends.
 - If another player drops, a computer plays their seat. They can reload the page and
   join again with the same code to take their seat back. Their browser remembers them.
-- A new person can join mid-game by taking over a computer player's seat.
+- A new person can join mid-game by taking over a computer player's seat. If no seat is free, they watch instead.
 - Each player only receives their own cards, so other hands can't be read from the browser.
 
 ## Accounts & stats (Supabase)
