@@ -64,11 +64,16 @@ game for them, solo or online, and shows:
 - their **record with each partner**, and their record against each other person
 - recent games, a win-% trend, and a table of everyone
 
-The data lives in the game's **own** Supabase project, separate from the family's other apps.
+For now the data lives in the **Gold-Star-Grove Supabase project**, which is already set up in `js/config.js`.
+Everything for pinochle is prefixed `pinochle_` and is walled off from that app's data.
+
+**Moving it to its own project later:**
+1. Run `supabase/pinochle.sql` in the new project and turn off "Confirm email".
+2. Copy the rows of the four `pinochle_*` tables across. Players will need to make their accounts again, or the `auth.users` rows need copying too.
+3. Put the new URL and key in `js/config.js`.
 
 **One-time setup:**
-1. At https://supabase.com/dashboard, create a new project (any name, e.g. `pinochle`).
-   - The free plan allows two active projects. If it refuses, pause an unused one or create a new organization.
+1. ~~Create a project~~ (using Gold-Star-Grove's for now).
 2. In the project, open **SQL Editor → New query**, paste all of [`supabase/pinochle.sql`](supabase/pinochle.sql), and click **Run**.
 3. Open **Authentication → Sign In / Providers → Email** and turn **off** "Confirm email".
    Names become pretend email addresses, so no email can ever be confirmed.
