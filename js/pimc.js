@@ -20,7 +20,9 @@ function fastPlay(hand, trick, trump, seat) {
   const losers = legal.filter((c) => !wins(c));
   if (partnerWinning && losers.length) {
     return losers.reduce((a, b) => {
-      const sa = pointsOf(a) - (suitOf(a) === trump ? 20 : 0), sb = pointsOf(b) - (suitOf(b) === trump ? 20 : 0);
+      // count onto partner's trick, but hold on to side aces (they win tricks of their own later)
+      const v = (c) => pointsOf(c) - (suitOf(c) === trump ? 20 : 0) - (rankOf(c) === RA ? 14 : 0);
+      const sa = v(a), sb = v(b);
       return sb > sa ? b : a;
     });
   }

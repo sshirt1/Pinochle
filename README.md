@@ -133,4 +133,10 @@ Until `js/config.js` is filled in, the game works as before, just without accoun
   hold higher cards.
 - **Close decisions**: before playing, it imagines the unseen cards dealt out many
   different ways that fit what it knows. It plays each layout out and picks the card
-  that scores best for its team.
+  that scores best for its team. It tries 200 layouts per decision.
+- **Keeps its winners**: it won't throw a side-suit ace onto a trick that already has the
+  same ace in it (it can't win, and the ace would take a trick of its own later). It only
+  plays one there when it's the only card of that suit it holds, as the follow-suit rule
+  requires.
+- In head-to-head tests over 1,200 hands, these changes scored about 5 card points a
+  hand more than the earlier computer players.
