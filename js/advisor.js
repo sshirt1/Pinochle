@@ -210,8 +210,8 @@ export function suggestBid(hand, seat, dealer, bids, opts = {}) {
   }
   if (partnerHolds) {
     if (read.type === 'partner' && ev.biddable && myMax >= minLegal) {
-      const amount = myMax >= 350 && minLegal <= 350 ? 350 : minLegal;
       out.reasons.push(`Partner's ${highBid} was a signal (no trump suit of their own). You have a strong ${fmtSuit(best.suit)} — take the bid so you pick trump.`);
+      const amount = outbidAmount(out, pos, minLegal, myMax, bo);
       return { ...out, action: 'bid', amount, title: `Bid ${amount}` };
     }
     if (read.type !== 'partner' && ev.biddable && best.total - 20 >= minLegal) {
@@ -222,15 +222,35 @@ export function suggestBid(hand, seat, dealer, bids, opts = {}) {
     return { ...out, action: 'pass', amount: null, title: 'Pass (partner has it)' };
   }
   if (myMax >= minLegal) {
-    let amount = minLegal;
-    if (myMax >= 350 && minLegal <= 350) { amount = 350; out.reasons.push('You project 350+ — go for the bonus money.'); }
-    else if (pos === 2) out.reasons.push(`The dealer bids after you. ${minLegal} wins it if they pass; you could push as high as ${myMax} to make them pay.`);
-    else out.reasons.push(`You bid last — ${minLegal} is enough to win the auction.`);
+    const amount = outbidAmount(out, pos, minLegal, myMax, bo);
     return { ...out, action: 'bid', amount, title: `Bid ${amount}` };
   }
   out.reasons.push(highBid ? `${minLegal} is more than your hand supports (~${myMax}). Pass.` : `Not enough to open (~${myMax}). Pass.`);
   return { ...out, action: 'pass', amount: null, title: 'Pass' };
 }
+
+// How much to bid when you want the contract. As dealer you bid last, so the minimum wins it.
+// Third to bid, the dealer (an opponent) still gets a turn: a minimum raise just invites them
+// to take it cheaply. Bid up to what your team can make so they have to pay to take it —
+// and when the game is on the line (bidders out), stretch all the way.
+export const TUNING = { thirdSeatJump: 'auto', biddersOutJump: 'max' };
+function outbidAmount(out, pos, minLegal, myMax, bo) {
+  if (myMax >= 350 && minLegal <= 350) { out.reasons.push('You project 350+ — go for the bonus money.'); return 350; }
+  if (pos !== 2) { out.reasons.push(`You bid last — ${minLegal} is enough to win the auction.`); return minLegal; }
+  const t = TUNING.thirdSeatJump;
+  let amount;
+  const tb = TUNING.biddersOutJump;
+  if (t === 'min') amount = minLegal;
+  else if (bo) amount = tb === 'max' ? myMax : tb === 'min' ? minLegal : myMax - tb;
+  else if (t === 'max') amount = myMax;
+  else amount = typeof t === 'number' ? Math.min(myMax, Math.max(minLegal, myMax - t)) : Math.min(myMax, Math.max(minLegal, myMax - THIRD_SEAT_CUSHION));
+  amount = Math.max(minLegal, Math.floor(amount / 10) * 10);
+  if (bo) out.reasons.push(`The dealer bids after you, and with bidders out losing the bid can lose the game. Bid your full ${amount} so they can only take it by overreaching.`);
+  else if (amount > minLegal) out.reasons.push(`The dealer bids after you, so ${minLegal} would let them take it cheaply. Bid ${amount} (your team can make about ${myMax}) so they have to pay to take it.`);
+  else out.reasons.push(`The dealer bids after you. ${minLegal} is as high as this hand goes.`);
+  return amount;
+}
+const THIRD_SEAT_CUSHION = 40;
 
 // Near the end of the game the bid is worth more: the bidding team counts first.
 function biddersOut(seat, { scores, target = 100 } = {}) {
