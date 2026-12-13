@@ -990,6 +990,34 @@ function leave() {
   location.reload();
 }
 
+// ====================================================================== updates
+// An open page keeps running the version it loaded. Check now and then for a newer one and
+// offer a reload (never forced: reloading mid-game would drop you from an online table).
+const APP_VERSION = document.querySelector('meta[name="app-version"]')?.content || '';
+async function checkForUpdate() {
+  if (!APP_VERSION || app.updateDismissed) return;
+  try {
+    const html = await (await fetch(`index.html?check=${Date.now()}`, { cache: 'no-store' })).text();
+    const live = html.match(/name="app-version" content="([^"]+)"/)?.[1];
+    if (live && live !== APP_VERSION) $('#updateBar').classList.remove('hidden');
+  } catch { /* offline: try again later */ }
+}
+function initUpdates() {
+  $('#updateReload').onclick = () => {
+    const inOnline = app.mode === 'host' || app.mode === 'client';
+    if (inOnline && app.view?.phase !== 'lobby' && !$('#updateReload').dataset.armed) {
+      $('#updateReload').dataset.armed = '1';
+      $('#updateReload').textContent = app.mode === 'host' ? 'Tap again (ends the game for everyone)' : 'Tap again (rejoin with the same code)';
+      return;
+    }
+    location.reload();
+  };
+  $('#updateLater').onclick = () => { app.updateDismissed = true; $('#updateBar').classList.add('hidden'); };
+  setTimeout(checkForUpdate, 30 * 1000);
+  setInterval(checkForUpdate, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
+}
+
 // ====================================================================== accounts
 function renderAccount() {
   const box = $('#acctBox');
@@ -1038,6 +1066,7 @@ window.__pinochle = app;
 initHome();
 initEvents();
 initAccount();
+initUpdates();
 renderMediaButtons();
 // Auto-join if opened with an invite link and a saved name.
 if (new URLSearchParams(location.search).get('room') && store.get('name', '')) {

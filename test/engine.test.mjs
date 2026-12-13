@@ -53,6 +53,10 @@ test('round points are kept in tens, rounded to the nearest ten', () => {
   assert.deepEqual(r.raw, [137, 213]);
   assert.deepEqual(r.gained, [14, 21]);
 });
+test('37 points rounds to 4 (meld 10 + cards 27)', () => {
+  const r = scoreRound({ bidTeam: 0, bid: 180, meld: [150, 10], cardPts: [223, 27], tricks: [10, 2] });
+  assert.deepEqual(r.gained, [37, 4]);
+});
 test('rounding never makes a bid: 247 on a 250 bid is bait', () => {
   const r = scoreRound({ bidTeam: 0, bid: 250, meld: [100, 0], cardPts: [147, 103], tricks: [8, 4] });
   assert.equal(r.made, false);
