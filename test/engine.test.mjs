@@ -49,7 +49,7 @@ test('legal: already trumped -> any of led suit', () => {
   assert.deepEqual(legalCards(hand, trick, S).sort(), hand.slice().sort());
 });
 test('scoring and bidders out', () => {
-  assert.deepEqual(scoreRound({bidTeam:0,bid:250,meld:[100,40],cardPts:[140,110]}), {made:false,gained:[0,150]});
+  const s0 = scoreRound({bidTeam:0,bid:250,meld:[100,40],cardPts:[140,110]}); assert.equal(s0.made, false); assert.deepEqual(s0.gained, [0,150]);
   assert.equal(checkWinner([1010,1100],0), 0);
   assert.equal(checkWinner([990,1100],0), 1);
   assert.equal(bidBonus(350), 0.5); assert.equal(bidBonus(400), 1.0); assert.equal(bidBonus(340), 0);
@@ -68,4 +68,14 @@ test('full bot game completes with legal play', async () => {
   const g = await done;
   assert.ok(Math.max(...g.s.scores) >= 1000);
   assert.ok(g.s.history.length > 2);
+});
+test('no tricks, no meld', () => {
+  const r = scoreRound({ bidTeam: 0, bid: 200, meld: [120, 60], cardPts: [250, 0], tricks: [12, 0] });
+  assert.deepEqual(r.gained, [370, 0]);
+  const r2 = scoreRound({ bidTeam: 0, bid: 150, meld: [160, 20], cardPts: [0, 250], tricks: [0, 12] });
+  assert.equal(r2.made, false);
+});
+test('double aces count twice', () => {
+  const hand = [M(S,RA),M(H,RA),M(C,RA),M(D,RA),M(S,RA,1),M(H,RA,1),M(C,RA,1),M(D,RA,1),M(S,R9),M(H,R9),M(C,R9),M(D,R9)];
+  assert.equal(calcMeld(hand, S).total, 200 + 10);
 });

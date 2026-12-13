@@ -68,15 +68,23 @@ Video and audio also go directly between players.
 | `js/media.js` | Camera and mic mesh |
 | `js/main.js` | UI |
 
-## Rule interpretations (please confirm)
+## House rules (confirmed)
 
-These are the places where the rules document was unclear. Each needs an answer from the family:
+- **Pack** counts only when it's in trump. In any other suit, its king and queen are just a marriage.
+- **Double sets** (double aces, kings and so on) score twice the single value. Double pinochle is the exception at 140.
+- **Out of the led suit**: you must trump, over-trumping if you can. If you can't beat the trump already played, you still have to play a trump.
+- **No tricks, no meld**: a team that wins no tricks scores 0 for its meld.
+- **Dealer's partner** may only bid 150/160 with a real opener (80+ in meld and aces).
+- **Bidders out**: if both teams pass 1000 in the same hand, the bidding team wins. Near the end, the bid suggestions and the computer players stretch their bids.
 
-1. **Pack** counts only in trump (the 3.8% odds in the doc match a pack in *any* suit, so the holder bids 270 and names that suit).
-2. **Double aces, kings and the like** count as two sets (200 for double aces). The doc gives no special value for them, unlike double pinochle at 140.
-3. **Round house** is a flat 240, even though one of its marriages is in trump.
-4. **Over-trumping**: when you are out of the led suit and someone has already trumped, you must over-trump if you can. If you can't, you must still play a trump.
-5. **Defenders** always keep their meld, even if they take no tricks.
-6. The **dealer's partner** can't bid 150/160 without a real opener (80+), so the app blocks it. The doc's penalty for doing it anyway is going bait.
-7. Bids go up in steps of 10. There's no cap.
-8. "Bidders out" special conventions aren't built in yet. The scoring rule is: the bidding team counts first.
+## Computer players
+
+- **Bidding** follows the family conventions. The card-point estimate behind it was fitted
+  from thousands of simulated hands. In simulated games the bidding team makes its bid
+  about 90% of the time. Most misses are a dealer forced to take it at 170.
+- **Card play** remembers every card played and every card shown in meld. It works out
+  who is out of a suit or out of trump, and uses the must-beat rule to work out who can't
+  hold higher cards.
+- **Close decisions**: before playing, it imagines the unseen cards dealt out many
+  different ways that fit what it knows. It plays each layout out and picks the card
+  that scores best for its team.

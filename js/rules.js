@@ -57,14 +57,16 @@ export function minNextBid(highBid) {
 }
 
 // Round scoring. meld[team], cardPts[team] include the last-trick bonus.
-export function scoreRound({ bidTeam, bid, meld, cardPts }) {
+// A team must win at least one trick to keep its meld (tricks[team] = tricks won).
+export function scoreRound({ bidTeam, bid, meld, cardPts, tricks = [1, 1] }) {
+  meld = meld.map((m, t) => (tricks[t] > 0 ? m : 0));
   const made = meld[bidTeam] + cardPts[bidTeam] >= bid;
   const gained = [0, 0];
   for (const t of [0, 1]) {
     if (t === bidTeam && !made) gained[t] = 0;
     else gained[t] = meld[t] + cardPts[t];
   }
-  return { made, gained };
+  return { made, gained, meldCounted: meld };
 }
 
 // Bidding team counts first ("Bidders Out").

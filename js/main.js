@@ -507,7 +507,7 @@ function renderAction(v) {
   let html = '';
   if (v.phase === 'bidding' && v.turn === app.seat) {
     const min = v.minBid;
-    const sug = app.prefs.suggest ? suggestBid(v.hand, app.seat, v.dealer, v.bids) : null;
+    const sug = app.prefs.suggest ? suggestBid(v.hand, app.seat, v.dealer, v.bids, { scores: v.scores, target: v.settings.target }) : null;
     const amounts = [];
     for (let a = min; a <= min + 90 && amounts.length < 8; a += 10) amounts.push(a);
     if (sug?.amount && !amounts.includes(sug.amount)) amounts.push(sug.amount);
@@ -547,7 +547,7 @@ function renderHelper(v) {
   const posNames = ['1st to bid (left of dealer) — your bid signals your partner', '2nd to bid (dealer\'s partner) — your bid signals the dealer', '3rd to bid (right of dealer) — bid to win, using partner\'s signal', 'Dealer — you bid last'];
 
   if (app.prefs.suggest && v.phase === 'bidding') {
-    const s = suggestBid(hand, app.seat, v.dealer, v.bids);
+    const s = suggestBid(hand, app.seat, v.dealer, v.bids, { scores: v.scores, target: v.settings.target });
     const mine = v.turn === app.seat;
     const already = v.bids.some((b) => b.seat === app.seat);
     html += `<div class="hbox suggest"><h4><span>${already ? 'Your bid is in' : mine ? 'Suggested bid' : 'Suggestion so far'}</span></h4>`;
@@ -633,7 +633,8 @@ function renderOverlay(v) {
     if (r) {
       html += `<p>${esc(seatName(v, r.bidder))} bid <b>${r.bid}</b> in ${SUIT_SYMBOLS[r.trump]} — <span class="${r.made ? 'made' : 'bait'}">${r.made ? 'MADE IT' : 'WENT BAIT'}</span></p>`;
       html += '<table class="summary"><tr><th></th>' + [0, 1].map((t) => `<th class="t${t}">${esc(teamLabel(v, t))}${t === r.bidTeam ? ' (bid)' : ''}</th>`).join('') + '</tr>';
-      html += `<tr><td>Meld</td><td>${r.meld[0]}</td><td>${r.meld[1]}</td></tr>`;
+      const mc = r.meldCounted || r.meld;
+      html += `<tr><td>Meld</td>${[0, 1].map((t) => `<td>${mc[t] !== r.meld[t] ? `<s>${r.meld[t]}</s> 0 <small class="bait">no tricks</small>` : r.meld[t]}</td>`).join('')}</tr>`;
       html += `<tr><td>Cards (incl. shtuch)</td><td>${r.cardPts[0]}</td><td>${r.cardPts[1]}</td></tr>`;
       html += `<tr><td>Scored this round</td><td><b>${r.gained[0]}</b></td><td><b>${r.gained[1]}</b></td></tr>`;
       html += `<tr><td>Total</td><td><b>${r.scores[0]}</b></td><td><b>${r.scores[1]}</b></td></tr></table>`;

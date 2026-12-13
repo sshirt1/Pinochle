@@ -25,9 +25,17 @@ export function evaluateSuit(hand, s) {
     if (c[t].every((n) => n === 0)) voids++;
   }
   const meld = calcMeld(hand, s).total;
-  let tricks = 90 + 15 * (len - 3) + 20 * trumpAces + 8 * trumpTens + 15 * sideAces + (len >= 4 ? 8 * voids : 0);
-  if (trumpAces === 0) tricks -= 15; // no control of trump
-  tricks = Math.max(30, Math.min(230, tricks));
+  // Card points your team takes with s as trump (partner assumed average, partner's aces not
+  // included). Coefficients fitted from thousands of simulated hands played by the computer players.
+  let sideTens = 0, singles = 0;
+  for (let t = 0; t < 4; t++) {
+    if (t === s) continue;
+    sideTens += c[t][R10];
+    if (c[t].reduce((a, b) => a + b, 0) === 1) singles++;
+  }
+  let tricks = -9 + 13.3 * len + 20.7 * trumpAces + 7.8 * trumpTens + 2.3 * c[s][RK]
+    + 19 * sideAces + 2.7 * sideTens + 15.5 * voids + 4.3 * singles;
+  tricks = Math.round(Math.max(20, Math.min(240, tricks)));
   return { suit: s, len, trumpAces, trumpTens, sideAces, meld, tricks, total: meld + tricks };
 }
 
@@ -49,7 +57,7 @@ export function bidPosition(seat, dealer) {
 // What does a partner's bid (as one of the first two bidders) tell us?
 export function readPartnerBid(amount, { partnerPos, firstBidderPassed, priorHigh }) {
   if (amount === null || amount === undefined) {
-    return { type: 'pass', contrib: 0, text: 'Partner passed — count on them for nothing extra (under 80 in meld + aces).' };
+    return { type: 'pass', contrib: 20, text: 'Partner passed — they have under 80 in meld + aces, so count on them for very little (~20).' };
   }
   if (partnerPos >= 2) {
     return { type: 'bid', contrib: 20, text: `Partner bid ${amount} (not a signal — they bid to win).` };
@@ -126,7 +134,7 @@ function conventionBid(ev, pos, firstBidderPassed) {
 
 // Main entry: suggestion for `seat` given the auction so far.
 // bids: array of {seat, amount|null} in order.
-export function suggestBid(hand, seat, dealer, bids) {
+export function suggestBid(hand, seat, dealer, bids, opts = {}) {
   const ev = evaluateHand(hand);
   const pos = bidPosition(seat, dealer);
   const high = bids.reduce((m, b) => (b.amount && b.amount > (m?.amount || 0) ? b : m), null);
@@ -147,12 +155,31 @@ export function suggestBid(hand, seat, dealer, bids) {
       else amount = highBid + 20;
       out.reasons.push(`The bid is already ${highBid}, so convention says jump 20 over it: ${amount}${conv.amount === 220 && amount === 250 ? ' (aces around → 250 when 220 is taken)' : ''}.`);
       // don't make a wildly unsafe bid just to signal
-      const ceiling = floor10(best.total + Math.min(ev.contrib.value, 120));
+      const ceiling = floor10(best.total + 40);
       if (conv.type === 'saving' || amount > Math.max(ceiling, conv.amount + 40)) {
         out.reasons.push(`That is too rich for this hand (comfortable up to ~${ceiling}). Pass and let your partner bid.`);
         return { ...out, action: 'pass', amount: null, title: 'Pass' };
       }
     }
+    // A signal is still a real bid: if everyone passes you have to make it.
+    const bo = biddersOut(seat, opts);
+    const alone = best.total + 30 + (bo ? 20 : 0); // your hand + an average partner
+    if (amount > alone + 10) {
+      if (conv.type === 'selfish' || conv.type === 'option' || conv.type === 'saving') {
+        const lower = [230, 190, 170].find((x) => x < amount && x <= alone + 10 && (!highBid || x > highBid));
+        if (lower && conv.type !== 'saving') {
+          out.reasons.push(`But ${amount} is more than this hand makes on its own (~${alone}) if everyone passes — bid the selfish ${lower} instead.`);
+          return { ...out, action: 'bid', amount: lower, title: `Selfish bid: ${lower}` };
+        }
+        out.reasons.push(`But if everyone passes you'd have to make ${amount}, and this hand projects only ~${alone}. Too risky — pass.`);
+        return { ...out, action: 'pass', amount: null, title: 'Pass' };
+      }
+      if (amount > alone + 40) {
+        out.reasons.push(`Careful: if everyone passes you must make ${amount}; your hand projects ~${alone}. Pass unless you trust your partner to take it over.`);
+        return { ...out, action: 'pass', amount: null, title: 'Pass' };
+      }
+    }
+    if (bo) out.reasons.push(bo);
     if (pos === 1 && (amount === 150 || amount === 160) && ev.contrib.value < 80) {
       return { ...out, action: 'pass', amount: null, title: 'Pass' };
     }
@@ -168,7 +195,9 @@ export function suggestBid(hand, seat, dealer, bids) {
   const read = readPartnerBid(pb ? pb.amount : null, { partnerPos, firstBidderPassed, priorHigh });
   out.partnerRead = read;
   out.reasons.push(read.text);
-  const margin = read.contrib >= 150 ? 30 : 10; // big partner signals are ranges — be a bit careful
+  let margin = 20 + (read.contrib >= 150 ? 20 : 0); // big partner signals are ranges — be a bit careful
+  const bo = biddersOut(seat, opts);
+  if (bo) { margin -= 20; out.reasons.push(bo); }
   const myMax = floor10(best.total + read.contrib - margin);
   out.myMax = myMax;
   out.reasons.push(`Your best trump is ${fmtSuit(best.suit)}: about ${best.meld} meld + ${best.tricks} in cards ≈ ${best.total}. With partner's ~${read.contrib}, you can safely go to about ${myMax}.`);
@@ -201,6 +230,16 @@ export function suggestBid(hand, seat, dealer, bids) {
   }
   out.reasons.push(highBid ? `${minLegal} is more than your hand supports (~${myMax}). Pass.` : `Not enough to open (~${myMax}). Pass.`);
   return { ...out, action: 'pass', amount: null, title: 'Pass' };
+}
+
+// Near the end of the game the bid is worth more: the bidding team counts first.
+function biddersOut(seat, { scores, target = 1000 } = {}) {
+  if (!scores) return null;
+  const us = scores[seat % 2], them = scores[1 - (seat % 2)];
+  if (us >= target - 250 && them >= target - 250) return `Bidders out: both teams are close to ${target} and the bidding team counts first — stretch to win the bid.`;
+  if (them >= target - 200) return `They're close to ${target} — winning the bid keeps them from going out, so stretch a little.`;
+  if (us >= target - 200) return `You're close to ${target} — making a bid could end it, so stretch a little.`;
+  return null;
 }
 
 export function bestTrump(hand) {
