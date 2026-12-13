@@ -1,0 +1,753 @@
+// App controller: screens, rendering, solo / host / client wiring.
+import { SUIT_SYMBOLS, SUIT_NAMES, RANKS, suitOf, rankOf, isRed, teamOf, partnerOf, cardName } from './cards.js';
+import { calcMeld } from './meld.js';
+import { suggestBid, evaluateHand, bidPosition } from './advisor.js';
+import { GameHost, SEAT_DIRS } from './game.js';
+import { NetHost, NetClient, createPeer, randomCode, hostPeerId } from './net.js';
+import { Media } from './media.js';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('pinochle.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('pinochle.' + k, JSON.stringify(v)); } catch { /* ignore */ } },
+};
+if (!store.get('token')) store.set('token', Math.random().toString(36).slice(2) + Date.now().toString(36));
+
+const app = {
+  mode: null,           // 'solo' | 'host' | 'client'
+  seat: 0,
+  view: null,
+  host: null,           // GameHost (solo/host)
+  net: null,            // NetHost | NetClient
+  peer: null,
+  code: null,
+  roster: [null, null, null, null], // per seat {peerId, cam, mic}
+  chat: [],
+  prefs: { suggest: store.get('suggest', true), meld: store.get('meld', true) },
+  selected: null,
+  media: null,
+  lastBubbleKey: '',
+};
+
+// ====================================================================== screens
+function show(id) {
+  $$('.screen').forEach((s) => s.classList.toggle('hidden', s.id !== id));
+}
+function toast(msg, ms = 3200) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+// ====================================================================== home
+function myName() {
+  const n = $('#nameInput').value.trim().slice(0, 16);
+  if (n) store.set('name', n);
+  return n || 'Player';
+}
+
+function initHome() {
+  $('#nameInput').value = store.get('name', '');
+  const q = new URLSearchParams(location.search);
+  if (q.get('room')) $('#codeInput').value = q.get('room').toUpperCase();
+  $('#soloBtn').onclick = startSolo;
+  $('#hostBtn').onclick = startHost;
+  $('#joinBtn').onclick = () => startClient($('#codeInput').value.trim().toUpperCase());
+  $('#codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#joinBtn').click(); });
+}
+
+// ====================================================================== solo
+function startSolo() {
+  app.mode = 'solo';
+  app.seat = 0;
+  document.body.classList.add('is-host');
+  app.host = new GameHost({ onChange: () => hostChanged() });
+  app.host.setSeat(0, { type: 'human', name: myName(), token: store.get('token'), connected: true });
+  app.host.fillBots();
+  app.host.start();
+  show('game');
+}
+
+// ====================================================================== host online
+async function startHost() {
+  const btn = $('#hostBtn');
+  btn.disabled = true;
+  $('#homeMsg').textContent = '';
+  try {
+    let peer, code;
+    for (let i = 0; i < 4 && !peer; i++) {
+      code = randomCode();
+      try { peer = await createPeer(hostPeerId(code)); } catch (e) { if (e.type !== 'unavailable-id') throw e; }
+    }
+    app.mode = 'host'; app.seat = 0; app.peer = peer; app.code = code;
+    document.body.classList.add('is-host');
+    app.host = new GameHost({ onChange: () => hostChanged() });
+    app.host.setSeat(0, { type: 'human', name: myName(), token: store.get('token'), connected: true });
+    app.roster[0] = { peerId: peer.id, cam: false, mic: false };
+    app.net = new NetHost(peer, code, {
+      onJoin: hostOnJoin,
+      onJoined: () => hostChanged(),
+      onMessage: hostOnMessage,
+      onLeave: hostOnLeave,
+    });
+    setupMedia(peer);
+    hostChanged();
+  } catch (e) {
+    $('#homeMsg').textContent = e.message || String(e);
+  } finally { btn.disabled = false; }
+}
+
+function hostOnJoin(conn, msg) {
+  const g = app.host;
+  const name = String(msg.name || 'Player').slice(0, 16);
+  let seat = g.seatOfToken(msg.token);
+  if (seat >= 0) {
+    g.setSeat(seat, { connected: true, name });
+  } else {
+    if (g.s.phase !== 'lobby') {
+      // allow taking over a computer seat mid-game
+      seat = g.s.seats.findIndex((x) => x.type === 'bot');
+      if (seat < 0) return { error: 'That game is full.' };
+    } else {
+      seat = g.s.seats.findIndex((x) => x.type === 'open');
+      if (seat < 0) seat = g.s.seats.findIndex((x) => x.type === 'bot');
+      if (seat < 0) return { error: 'That game is full.' };
+    }
+    g.setSeat(seat, { type: 'human', name, token: msg.token, connected: true });
+  }
+  app.roster[seat] = { peerId: conn.peer, cam: false, mic: false };
+  sysChat(`${name} joined.`);
+  setTimeout(() => app.media?.recall(conn.peer), 800);
+  return { seat };
+}
+
+function hostOnMessage(seat, msg, conn) {
+  const g = app.host;
+  switch (msg.t) {
+    case 'action': {
+      const r = g.act(seat, msg.action || {});
+      if (!r.ok) app.net.sendConn(conn, { t: 'error', error: r.error });
+      break;
+    }
+    case 'sit': {
+      const to = Number(msg.seat);
+      if (g.s.phase !== 'lobby' || !(to >= 0 && to < 4) || g.s.seats[to].type === 'human') return;
+      const from = g.s.seats[seat];
+      g.s.seats[to] = { ...from };
+      g.s.seats[seat] = { type: 'open', name: '', token: null, connected: false };
+      app.roster[to] = app.roster[seat]; app.roster[seat] = null;
+      app.net.setSeat(conn, to);
+      hostChanged();
+      break;
+    }
+    case 'media':
+      if (app.roster[seat]) { app.roster[seat].cam = !!msg.cam; app.roster[seat].mic = !!msg.mic; }
+      hostChanged();
+      break;
+    case 'chat':
+      addChat({ seat, name: g.s.seats[seat].name, text: String(msg.text || '').slice(0, 200) });
+      break;
+    default:
+  }
+}
+
+function hostOnLeave(seat) {
+  const g = app.host;
+  const name = g.s.seats[seat].name;
+  if (g.s.phase === 'lobby') g.setSeat(seat, { type: 'open', name: '', token: null, connected: false });
+  else g.setSeat(seat, { connected: false });
+  app.roster[seat] = null;
+  sysChat(`${name} left${g.s.phase === 'lobby' ? '' : ' — the computer plays for them until they come back'}.`);
+}
+
+function addChat(entry) {
+  app.chat.push(entry);
+  if (app.chat.length > 100) app.chat.shift();
+  if (app.mode === 'host' && app.net) app.net.broadcast({ t: 'chat', entry });
+  renderChat();
+  if (entry.seat !== undefined && entry.seat !== app.seat && !$('#side').classList.contains('open') && $('.tab.active')?.dataset.tab !== 'chat') toast(`${entry.name}: ${entry.text}`);
+}
+function sysChat(text) { addChat({ sys: true, text }); }
+
+function hostChanged() {
+  const g = app.host;
+  if (app.mode === 'host' && app.net) {
+    app.net.broadcast((seat) => ({ t: 'state', seat, view: g.view(seat), roster: app.roster, code: app.code }));
+  }
+  app.view = g.view(app.seat);
+  render();
+}
+
+// ====================================================================== client
+async function startClient(code) {
+  $('#homeMsg').textContent = '';
+  if (!/^[A-Z0-9]{5}$/.test(code)) { $('#homeMsg').textContent = 'Enter the 5-letter game code.'; return; }
+  const btn = $('#joinBtn');
+  btn.disabled = true;
+  try {
+    const peer = await createPeer();
+    app.peer = peer; app.code = code; app.mode = 'client';
+    document.body.classList.remove('is-host');
+    app.net = new NetClient(peer, code, {
+      name: myName(), token: store.get('token'),
+      onMessage: clientOnMessage,
+      onClose: () => { if (app.mode === 'client') { toast('Lost connection to the host.', 8000); showLobbyMsg('Disconnected from the host. Reload the page and rejoin with the same code to get your seat back.'); } },
+    });
+    await app.net.connect();
+    setupMedia(peer);
+    const url = new URL(location.href); url.searchParams.set('room', code); history.replaceState(null, '', url);
+  } catch (e) {
+    $('#homeMsg').textContent = e.message || String(e);
+    app.mode = null;
+  } finally { btn.disabled = false; }
+}
+
+function clientOnMessage(msg) {
+  switch (msg.t) {
+    case 'welcome': app.seat = msg.seat; break;
+    case 'state':
+      app.seat = msg.seat; app.view = msg.view; app.roster = msg.roster; app.code = msg.code;
+      render();
+      break;
+    case 'error':
+      toast(msg.error, 5000);
+      if (msg.fatal) { $('#homeMsg').textContent = msg.error; show('home'); app.mode = null; }
+      break;
+    case 'chat': app.chat.push(msg.entry); renderChat();
+      if (msg.entry.seat !== undefined && msg.entry.seat !== app.seat && $('.tab.active')?.dataset.tab !== 'chat') toast(`${msg.entry.name}: ${msg.entry.text}`);
+      break;
+    default:
+  }
+}
+
+// ====================================================================== actions
+function send(action) {
+  if (app.mode === 'client') { app.net.send({ t: 'action', action }); return; }
+  const r = app.host.act(app.seat, action);
+  if (!r.ok) toast(r.error, 4500);
+}
+
+// ====================================================================== media
+function setupMedia(peer) {
+  app.media = new Media(() => { renderVideos(); renderMediaButtons(); });
+  app.media.attach(peer);
+}
+async function toggleMedia(kind) {
+  if (!app.media) { toast('Camera and mic are for online games.'); return; }
+  const want = { cam: app.media.cam, mic: app.media.mic };
+  want[kind] = !want[kind];
+  try { await app.media.set(want); } catch (e) { toast(e.message, 6000); }
+  if (app.mode === 'client') app.net.send({ t: 'media', cam: app.media.cam, mic: app.media.mic });
+  else if (app.mode === 'host') { app.roster[app.seat] = { ...app.roster[app.seat], cam: app.media.cam, mic: app.media.mic }; hostChanged(); }
+  renderMediaButtons();
+  renderVideos();
+}
+function renderMediaButtons() {
+  const online = app.mode === 'host' || app.mode === 'client';
+  $$('[data-media]').forEach((b) => {
+    b.classList.toggle('hidden', !online);
+    const on = app.media?.[b.dataset.media];
+    b.classList.toggle('on', !!on);
+    b.classList.toggle('off', !on);
+    if (b.classList.contains('btn')) b.textContent = b.dataset.media === 'cam' ? `📷 Camera ${on ? 'on' : 'off'}` : `🎤 Mic ${on ? 'on' : 'off'}`;
+  });
+}
+const videoEls = new Map(); // seat -> <video>
+function renderVideos() {
+  if (!app.view) return;
+  const lobby = app.view.phase === 'lobby';
+  for (let seat = 0; seat < 4; seat++) {
+    const rel = (seat - app.seat + 4) % 4;
+    const av = lobby ? $(`.lseat[data-seat="${seat}"] .avatar`) : $(`.plate[data-rel="${rel}"] .avatar`);
+    if (!av) { const v = videoEls.get(seat); if (v && lobby) { v.remove(); } continue; }
+    let stream = null; const r = app.roster?.[seat];
+    if (seat === app.seat) stream = app.media?.cam ? app.media.local : null;
+    else if (r && r.peerId && app.media) stream = app.media.remote.get(r.peerId) || null;
+    const hasVideo = !!(stream && stream.getVideoTracks().length && (seat === app.seat || r?.cam));
+    let v = videoEls.get(seat);
+    if (stream) {
+      if (!v) {
+        v = document.createElement('video');
+        v.autoplay = true; v.playsInline = true; v.setAttribute('playsinline', '');
+        videoEls.set(seat, v);
+      }
+      v.muted = seat === app.seat; // never play your own audio back
+      v.classList.toggle('mirror', seat === app.seat);
+      if (v.srcObject !== stream) { v.srcObject = stream; v.play().catch(() => {}); }
+      if (v.parentElement !== av) { av.appendChild(v); v.play().catch(() => {}); }
+      v.style.display = hasVideo ? '' : 'none';
+    } else if (v) { v.srcObject = null; v.remove(); videoEls.delete(seat); }
+    av.classList.toggle('has-video', hasVideo);
+    let dot = av.querySelector('.mic-dot');
+    const micOn = seat === app.seat ? app.media?.mic : r?.mic;
+    if (micOn && !dot) { dot = document.createElement('span'); dot.className = 'mic-dot'; dot.textContent = '🎤'; av.appendChild(dot); }
+    if (!micOn && dot) dot.remove();
+  }
+  if (app.media && app.roster) app.media.setTargets(app.roster.map((r, i) => (i !== app.seat && r ? r.peerId : null)));
+}
+
+// ====================================================================== render
+function render() {
+  const v = app.view;
+  if (!v) return;
+  renderMediaButtons();
+  if (v.phase === 'lobby') { renderLobby(v); show('lobby'); renderVideos(); return; }
+  show('game');
+  renderTop(v);
+  renderPlates(v);
+  renderTrick(v);
+  renderAction(v);
+  renderHand(v);
+  renderHelper(v);
+  renderScores(v);
+  renderOverlay(v);
+  renderVideos();
+}
+
+function seatName(v, seat) { return v.seats[seat]?.name || SEAT_DIRS[seat]; }
+function teamLabel(v, t) { return `${seatName(v, t)} & ${seatName(v, t + 2)}`; }
+function shareUrl() {
+  const u = new URL(location.href);
+  u.search = '';
+  u.searchParams.set('room', app.code);
+  const q = new URLSearchParams(location.search);
+  for (const k of ['peerHost', 'peerPort', 'peerPath', 'peerSecure']) if (q.get(k)) u.searchParams.set(k, q.get(k));
+  return u.toString();
+}
+
+function renderLobby(v) {
+  $('#roomCode').textContent = app.code || '';
+  $('#shareLink').value = shareUrl();
+  const isHost = app.mode === 'host';
+  $$('.lseat').forEach((el) => {
+    const seat = Number(el.dataset.seat);
+    const x = v.seats[seat];
+    el.className = `lseat team${teamOf(seat)}${seat === app.seat ? ' me' : ''}`;
+    let body = `<div class="dir">${SEAT_DIRS[seat]} · Team ${teamOf(seat) + 1}</div>`;
+    if (x.type === 'open') {
+      body += '<div class="who muted">Open seat</div><div class="row">';
+      body += `<button class="btn small" data-sit="${seat}">Sit here</button>`;
+      if (isHost) body += `<button class="btn small" data-bot="${seat}">+ Computer</button>`;
+      body += '</div>';
+    } else if (x.type === 'bot') {
+      body += `<div class="who">${esc(x.name)}</div><div class="row">`;
+      body += `<button class="btn small" data-sit="${seat}">Sit here</button>`;
+      if (isHost) body += `<button class="btn small" data-unbot="${seat}">Remove</button>`;
+      body += '</div>';
+    } else {
+      const r = app.roster?.[seat];
+      body += `<div class="avatar">${esc(x.name.slice(0, 2).toUpperCase())}</div><div class="who">${esc(x.name)}${seat === app.seat ? ' (you)' : ''}</div><div class="muted">${seat === 0 && app.mode !== 'solo' ? 'Host' : 'Player'} ${r?.cam ? '📷' : ''}${r?.mic ? '🎤' : ''}</div>`;
+    }
+    el.innerHTML = body;
+  });
+  const full = v.seats.every((x) => x.type !== 'open');
+  $('#startGame').disabled = !full;
+  $('#startGame').title = full ? '' : 'Fill all four seats (invite friends or add computers)';
+}
+
+function showLobbyMsg(m) { $('#lobbyMsg').textContent = m; }
+
+function renderTop(v) {
+  $('#scoreBox').innerHTML = [0, 1].map((t) => `<div class="sc" style="border-color:var(--t${t})" title="${esc(teamLabel(v, t))}">${t === teamOf(app.seat) ? 'Us' : 'Them'}<b>${v.scores[t]}</b></div>`).join('');
+  let info = `Round ${v.round} · Dealer: <b>${esc(seatName(v, v.dealer))}</b>`;
+  if (v.highBid && v.phase !== 'bidding') info += ` · Bid <b>${v.highBid}</b> by ${esc(seatName(v, v.highSeat))}`;
+  if (v.trump !== null && v.trump !== undefined) info += ` · Trump <span class="trumpbig ${isRed(v.trump) ? 'red' : ''}" style="${isRed(v.trump) ? 'color:#ff8a80' : ''}">${SUIT_SYMBOLS[v.trump]}</span>`;
+  $('#roundInfo').innerHTML = info;
+}
+
+function lastBidOf(v, seat) {
+  if (!v.bids) return null;
+  const b = v.bids.filter((x) => x.seat === seat);
+  return b.length ? b[b.length - 1] : null;
+}
+
+function renderPlates(v) {
+  for (let seat = 0; seat < 4; seat++) {
+    const rel = (seat - app.seat + 4) % 4;
+    const el = $(`.plate[data-rel="${rel}"]`);
+    if (!el.dataset.built) {
+      el.innerHTML = '<div class="avatar"><span class="initials"></span></div><div class="pinfo"><div class="pname"></div><div class="pstat"></div></div><div class="bubble hidden"></div>';
+      el.dataset.built = '1';
+    }
+    const x = v.seats[seat];
+    el.className = `plate team${teamOf(seat)}${v.turn === seat && ['bidding', 'trump', 'play'].includes(v.phase) ? ' turn' : ''}`;
+    el.dataset.seat = seat;
+    $('.initials', el).textContent = (x.name || SEAT_DIRS[seat]).replace(/[^\p{L}\p{N} ]/gu, '').split(' ').filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '?';
+    let nm = esc(x.name || SEAT_DIRS[seat]);
+    if (seat === app.seat) nm += ' (you)';
+    if (seat === v.dealer) nm += ' <span class="chip" title="Dealer">D</span>';
+    if (x.type === 'human' && !x.connected) nm += ' <span class="chip dim" title="Disconnected — computer is playing">away</span>';
+    $('.pname', el).innerHTML = nm;
+    const stat = [];
+    if (v.phase === 'bidding') {
+      const b = lastBidOf(v, seat);
+      stat.push(b ? (b.amount ? `Bid ${b.amount}` : 'Pass') : (v.turn === seat ? 'Thinking…' : '—'));
+    } else {
+      if (seat === v.highSeat) stat.push(`<span class="chip">Bid ${v.highBid}</span>`);
+      if (v.melds) stat.push(`Meld ${v.melds[seat].total}`);
+      if (v.tricksWon && v.phase !== 'trump') stat.push(`${v.tricksWon[seat]} tr`);
+      if (v.phase === 'trump' && seat !== v.highSeat) { const b = lastBidOf(v, seat); stat.push(b && b.amount ? `Bid ${b.amount}` : 'Pass'); }
+    }
+    $('.pstat', el).innerHTML = stat.join(' · ');
+    // speech bubble for the latest bid
+    const bub = $('.bubble', el);
+    const lb = v.phase === 'bidding' && v.bids?.length && v.bids[v.bids.length - 1].seat === seat ? v.bids[v.bids.length - 1] : null;
+    if (lb) { bub.textContent = lb.amount ? lb.amount : 'Pass'; bub.classList.remove('hidden'); } else bub.classList.add('hidden');
+  }
+}
+
+function cardHTML(c, cls = '') {
+  const s = suitOf(c);
+  const r = RANKS[rankOf(c)];
+  return `<div class="card ${isRed(s) ? 'red' : ''} ${cls}" data-card="${c}" title="${cardName(c)}"><span class="tl">${r}<br>${SUIT_SYMBOLS[s]}</span><span class="mid">${SUIT_SYMBOLS[s]}</span><span class="br">${r}<br>${SUIT_SYMBOLS[s]}</span></div>`;
+}
+
+function renderTrick(v) {
+  $$('.tslot').forEach((t) => { t.innerHTML = ''; t.classList.remove('win'); });
+  let msg = '';
+  let trick = v.trick || [];
+  let winner = null;
+  if (v.phase === 'play' && trick.length === 0 && v.lastTrick && v.lastTrick.cards) {
+    // nothing — new trick about to be led
+  }
+  if (trick.length === 4) {
+    // find winner for highlight
+    const w = winnerOf(trick, v.trump);
+    winner = trick[w].seat;
+    msg = '';
+  }
+  for (const t of trick) {
+    const rel = (t.seat - app.seat + 4) % 4;
+    const slot = $(`.tslot[data-rel="${rel}"]`);
+    slot.innerHTML = cardHTML(t.card, suitOf(t.card) === v.trump ? 'trumpc' : '');
+    if (t.seat === winner) slot.classList.add('win');
+  }
+  if (v.phase === 'bidding') {
+    msg = v.turn === app.seat ? 'Your bid' : `${esc(seatName(v, v.turn))} is bidding…`;
+    if (v.highBid) msg += `<br><span style="font-size:1.6em">${v.highBid}</span><br><small>high bid · ${esc(seatName(v, v.highSeat))}</small>`;
+  } else if (v.phase === 'trump') {
+    msg = v.turn === app.seat ? `You won the bid at ${v.highBid}!<br>Name trump.` : `${esc(seatName(v, v.highSeat))} won at ${v.highBid}<br>and is naming trump…`;
+  } else if (v.phase === 'play' && trick.length === 0) {
+    msg = v.turn === app.seat ? 'Your lead' : '';
+  }
+  $('#centerMsg').innerHTML = trick.length || !msg ? '' : `<div>${msg}</div>`;
+}
+
+function winnerOf(trick, trump) {
+  let w = 0;
+  for (let i = 1; i < trick.length; i++) {
+    const a = trick[w].card, b = trick[i].card;
+    if (suitOf(b) === suitOf(a) && rankOf(b) > rankOf(a)) w = i;
+    else if (suitOf(b) === trump && suitOf(a) !== trump) w = i;
+  }
+  return w;
+}
+
+function myMeldNow(v) {
+  if (!v.hand) return null;
+  if (v.melds && v.melds[app.seat]) return v.melds[app.seat];
+  return calcMeld(v.hand, v.trump ?? null);
+}
+
+function renderHand(v) {
+  const el = $('#hand');
+  const hand = v.hand || [];
+  const playing = v.phase === 'play' && v.turn === app.seat && v.legal;
+  el.classList.toggle('playing', !!playing);
+  const meldSet = new Set(app.prefs.meld && v.phase !== 'play' ? (myMeldNow(v)?.melds || []).flatMap((m) => m.cards) : []);
+  if (!playing) app.selected = null;
+  let html = '';
+  let prevSuit = null;
+  for (const c of hand) {
+    if (prevSuit !== null && suitOf(c) !== prevSuit) html += '<span class="gap"></span>';
+    prevSuit = suitOf(c);
+    const cls = [];
+    if (playing && v.legal.includes(c)) cls.push('legal');
+    if (meldSet.has(c)) cls.push('meldhl');
+    if (suitOf(c) === v.trump) cls.push('trumpc');
+    if (app.selected === c) cls.push('sel');
+    html += cardHTML(c, cls.join(' '));
+  }
+  el.innerHTML = html;
+}
+
+function onHandClick(e) {
+  const cardEl = e.target.closest('.card');
+  if (!cardEl) return;
+  const v = app.view;
+  const c = Number(cardEl.dataset.card);
+  if (!(v.phase === 'play' && v.turn === app.seat && v.legal)) return;
+  if (!v.legal.includes(c)) {
+    toast(illegalReason(v, c));
+    return;
+  }
+  const touch = e.pointerType === 'touch' || (e.pointerType === undefined && matchMedia('(hover: none)').matches);
+  if (touch && app.selected !== c) { app.selected = c; renderHand(v); return; }
+  app.selected = null;
+  send({ type: 'play', card: c });
+}
+
+function illegalReason(v, c) {
+  const led = v.trick.length ? suitOf(v.trick[0].card) : null;
+  if (led === null) return 'You can lead any card.';
+  const hasLed = v.hand.some((x) => suitOf(x) === led);
+  if (hasLed && suitOf(c) !== led) return `You must follow suit (${SUIT_NAMES[led]}).`;
+  if (hasLed) return 'You must play a card that wins the trick if you can.';
+  if (suitOf(c) !== v.trump) return `You're out of ${SUIT_NAMES[led]} — you must trump.`;
+  return 'You must over-trump if you can.';
+}
+
+function renderAction(v) {
+  const bar = $('#actionBar');
+  let html = '';
+  if (v.phase === 'bidding' && v.turn === app.seat) {
+    const min = v.minBid;
+    const sug = app.prefs.suggest ? suggestBid(v.hand, app.seat, v.dealer, v.bids) : null;
+    const amounts = [];
+    for (let a = min; a <= min + 90 && amounts.length < 8; a += 10) amounts.push(a);
+    if (sug?.amount && !amounts.includes(sug.amount)) amounts.push(sug.amount);
+    if (!amounts.includes(350) && min <= 350) amounts.push(350);
+    amounts.sort((a, b) => a - b);
+    html += '<span class="prompt">Your bid:</span>';
+    html += `<button class="btn" data-pass ${v.canPass ? '' : 'disabled title="Everyone passed — dealer must take it"'}>Pass${sug && sug.action === 'pass' ? ' ★' : ''}</button>`;
+    html += '<div class="bidchips">' + amounts.map((a) => `<button class="btn bidchip ${sug?.amount === a ? 'suggested' : ''}" data-bid="${a}">${a}${sug?.amount === a ? ' ★' : ''}</button>`).join('') + '</div>';
+    html += `<div class="bid-custom"><input type="number" id="customBid" min="${min}" step="10" value="${Math.max(min, sug?.amount || min)}"><button class="btn" data-custom>Bid</button></div>`;
+  } else if (v.phase === 'trump' && v.turn === app.seat) {
+    const ev = evaluateHand(v.hand);
+    html += '<span class="prompt">Name trump:</span>';
+    for (let s = 0; s < 4; s++) {
+      const e = ev.suits[s];
+      const best = app.prefs.suggest && ev.best.suit === s;
+      html += `<button class="btn suitbtn ${isRed(s) ? 'red' : ''} ${best ? 'bidchip suggested' : ''}" data-trump="${s}">${SUIT_SYMBOLS[s]}<small>${e.len} cards${app.prefs.meld ? ` · meld ${e.meld}` : ''}</small></button>`;
+    }
+  } else if (v.phase === 'play' && v.turn === app.seat && v.legal) {
+    html += `<span class="prompt">${v.trick.length ? 'Your play' : 'Your lead'} — ${matchMedia('(hover: none)').matches ? 'tap a card, tap again to play' : 'click a card'}</span>`;
+  } else if (v.phase === 'play' && v.trick.length === 4) {
+    const w = v.trick[winnerOf(v.trick, v.trump)].seat;
+    html += `<span class="prompt">${esc(seatName(v, w))} takes it</span>`;
+  }
+  bar.innerHTML = html;
+}
+
+function meldListHTML(m, trump) {
+  if (!m.melds.length) return '<div class="muted">No meld.</div>';
+  return m.melds.map((x) => `<div class="meldline"><div><div>${esc(x.name)}</div><div class="mcards">${x.cards.map((c) => cardHTML(c, 'mini')).join('')}</div></div><div class="pts">${x.points}</div></div>`).join('');
+}
+
+function renderHelper(v) {
+  const body = $('#helperBody');
+  let html = '';
+  const hand = v.hand || [];
+  const pos = bidPosition(app.seat, v.dealer);
+  const posNames = ['1st to bid (left of dealer) — your bid signals your partner', '2nd to bid (dealer\'s partner) — your bid signals the dealer', '3rd to bid (right of dealer) — bid to win, using partner\'s signal', 'Dealer — you bid last'];
+
+  if (app.prefs.suggest && v.phase === 'bidding') {
+    const s = suggestBid(hand, app.seat, v.dealer, v.bids);
+    const mine = v.turn === app.seat;
+    const already = v.bids.some((b) => b.seat === app.seat);
+    html += `<div class="hbox suggest"><h4><span>${already ? 'Your bid is in' : mine ? 'Suggested bid' : 'Suggestion so far'}</span></h4>`;
+    html += `<div class="muted">You are ${posNames[pos]}.</div>`;
+    if (!already) {
+      html += `<div class="big">${s.action === 'pass' ? 'Pass' : esc(s.title)}</div>`;
+      html += `<ul>${s.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>`;
+      if (!mine) html += '<div class="muted" style="margin-top:6px">This may change as others bid before you.</div>';
+    }
+    html += '</div>';
+  }
+  if (app.prefs.suggest && v.phase === 'trump' && v.turn === app.seat) {
+    const ev = evaluateHand(hand);
+    html += `<div class="hbox suggest"><h4>Suggested trump</h4><div class="big">${SUIT_SYMBOLS[ev.best.suit]} ${SUIT_NAMES[ev.best.suit]}</div><ul><li>${ev.best.len} cards in the suit, ${ev.best.trumpAces} ace(s).</li><li>Meld with this trump: ${ev.best.meld}.</li><li>Estimated total (meld + cards): ~${ev.best.total} vs your bid of ${v.highBid}.</li></ul></div>`;
+  }
+  if (app.prefs.meld && hand.length && ['bidding', 'trump'].includes(v.phase)) {
+    const ev = evaluateHand(hand);
+    const m0 = calcMeld(hand, null);
+    html += `<div class="hbox"><h4><span>Your meld (before trump)</span><span class="tot">${m0.total}</span></h4>${meldListHTML(m0)}`;
+    html += `<div style="margin-top:8px"><b>Contributable points:</b> ${ev.contrib.meld} meld + ${ev.contrib.aces} ace${ev.contrib.aces === 1 ? '' : 's'} × 20 = <b>${ev.contrib.value}</b>${ev.contrib.value < 80 ? ' <span class="muted">(under 80 — no partner signal)</span>' : ''}</div></div>`;
+    html += '<div class="hbox"><h4>If you name trump…</h4><table class="suittable"><tr><th>Suit</th><th>Cards</th><th>Aces</th><th>Meld</th><th>Est. total</th></tr>';
+    for (const e of ev.suits) {
+      html += `<tr class="${e.suit === ev.best.suit ? 'best' : ''}"><td class="${isRed(e.suit) ? 'red' : ''}" style="font-size:1.2em">${SUIT_SYMBOLS[e.suit]}</td><td>${e.len}</td><td>${e.trumpAces}</td><td>${e.meld}</td><td>${e.total}</td></tr>`;
+    }
+    html += '</table><div class="muted" style="margin-top:4px">Est. total = meld with that trump + a rough estimate of card points your hand wins (trump length, aces, tens, voids).</div></div>';
+  }
+  if (v.melds && ['meld', 'play'].includes(v.phase)) {
+    if (app.prefs.meld) {
+      html += `<div class="hbox"><h4><span>Your meld</span><span class="tot">${v.melds[app.seat].total}</span></h4>${meldListHTML(v.melds[app.seat])}</div>`;
+    }
+    if (v.phase === 'play') {
+      html += '<div class="hbox"><h4>Everyone\'s meld (remember it!)</h4>';
+      for (let i = 1; i < 4; i++) {
+        const seat = (app.seat + i) % 4;
+        html += `<details><summary><b class="t${teamOf(seat)}">${esc(seatName(v, seat))}</b> — ${v.melds[seat].total}</summary>${meldListHTML(v.melds[seat])}</details>`;
+      }
+      html += '</div>';
+    }
+    if (app.prefs.suggest && v.phase === 'play' && v.cardPts) {
+      const bt = v.bidTeam;
+      const need = Math.max(0, v.highBid - v.meldTeam[bt]);
+      const got = v.cardPts[bt];
+      const us = bt === teamOf(app.seat);
+      html += `<div class="hbox"><h4>Contract</h4>${us ? 'Your team' : 'Opponents'} bid <b>${v.highBid}</b> with <b>${v.meldTeam[bt]}</b> meld → need <b>${need}</b> in cards.<br>Taken so far: <b>${got}</b>${got >= need ? ' <span class="made">— made!</span>' : ` (need ${need - got} more)`}.<div class="muted">Defenders have taken ${v.cardPts[1 - bt]}.</div></div>`;
+    }
+  }
+  if (!html) html = `<div class="muted">${!app.prefs.suggest && !app.prefs.meld ? 'Turn on a helper above.' : 'Helpers appear here during bidding and play.'}</div>`;
+  body.innerHTML = html;
+}
+
+function renderScores(v) {
+  let html = `<table class="scoretable"><tr><th>#</th><th>Bid</th><th class="t0">${esc(teamLabel(v, 0))}</th><th class="t1">${esc(teamLabel(v, 1))}</th></tr>`;
+  v.history.forEach((r, i) => {
+    html += `<tr><td>${i + 1}</td><td>${r.bid} ${SUIT_SYMBOLS[r.trump]} <span class="${r.made ? 'made' : 'bait'}">${r.made ? '✓' : 'bait'}</span><br><small>${esc(seatName(v, r.bidder))}</small></td><td>+${r.gained[0]}<br><b>${r.scores[0]}</b></td><td>+${r.gained[1]}<br><b>${r.scores[1]}</b></td></tr>`;
+  });
+  html += '</table>';
+  html += `<p class="muted">Game to ${v.settings.target}. Bidding team counts first. Money so far — bonuses: ${v.money.bonus.map((b, t) => `Team ${t + 1} $${b.toFixed(2)}`).join(', ')}; baits set: ${v.money.baits.map((b, t) => `Team ${t + 1} ×${b}`).join(', ')}.</p>`;
+  html += `<h4>Log</h4><div class="muted">${v.log.slice().reverse().map(esc).join('<br>')}</div>`;
+  $('#scoresBody').innerHTML = html;
+}
+
+function renderChat() {
+  $('#chatLog').innerHTML = app.chat.map((e) => (e.sys ? `<div class="sys">${esc(e.text)}</div>` : `<div><b>${esc(e.name)}:</b> ${esc(e.text)}</div>`)).join('') || '<div class="sys">Chat with the table here.</div>';
+  $('#chatLog').scrollTop = 1e9;
+}
+
+function renderOverlay(v) {
+  const o = $('#overlay');
+  let html = '';
+  if (v.phase === 'meld') {
+    html += `<div class="ocard"><h2>Meld — trump is <span class="${isRed(v.trump) ? 'red' : ''}">${SUIT_SYMBOLS[v.trump]} ${SUIT_NAMES[v.trump]}</span></h2>`;
+    html += `<p class="muted">${esc(seatName(v, v.highSeat))} bid ${v.highBid}. Bidding team meld: <b>${v.meldTeam[v.bidTeam]}</b> → needs <b>${Math.max(0, v.highBid - v.meldTeam[v.bidTeam])}</b> of the 250 card points.</p><div class="meldgrid">`;
+    for (let i = 0; i < 4; i++) {
+      const seat = (app.seat + i) % 4;
+      html += `<div class="hbox team${teamOf(seat)}"><h4><span>${esc(seatName(v, seat))}${seat === app.seat ? ' (you)' : ''}</span><span class="tot">${v.melds[seat].total}</span></h4>${meldListHTML(v.melds[seat])}</div>`;
+    }
+    html += `</div><p>Team meld — <b class="t0">${esc(teamLabel(v, 0))}: ${v.meldTeam[0]}</b> · <b class="t1">${esc(teamLabel(v, 1))}: ${v.meldTeam[1]}</b></p>`;
+    const ready = v.ready.includes(app.seat);
+    html += `<div class="actions"><span class="muted">${ready ? `Waiting for ${4 - v.ready.length} player(s)…` : ''}</span><button class="btn primary" data-ready ${ready ? 'disabled' : ''}>Play cards</button></div></div>`;
+  } else if (v.phase === 'roundEnd' || v.phase === 'gameOver') {
+    const r = v.result;
+    html += `<div class="ocard"><h2>${v.phase === 'gameOver' ? 'Game over' : `Round ${v.round} result`}</h2>`;
+    if (r) {
+      html += `<p>${esc(seatName(v, r.bidder))} bid <b>${r.bid}</b> in ${SUIT_SYMBOLS[r.trump]} — <span class="${r.made ? 'made' : 'bait'}">${r.made ? 'MADE IT' : 'WENT BAIT'}</span></p>`;
+      html += '<table class="summary"><tr><th></th>' + [0, 1].map((t) => `<th class="t${t}">${esc(teamLabel(v, t))}${t === r.bidTeam ? ' (bid)' : ''}</th>`).join('') + '</tr>';
+      html += `<tr><td>Meld</td><td>${r.meld[0]}</td><td>${r.meld[1]}</td></tr>`;
+      html += `<tr><td>Cards (incl. shtuch)</td><td>${r.cardPts[0]}</td><td>${r.cardPts[1]}</td></tr>`;
+      html += `<tr><td>Scored this round</td><td><b>${r.gained[0]}</b></td><td><b>${r.gained[1]}</b></td></tr>`;
+      html += `<tr><td>Total</td><td><b>${r.scores[0]}</b></td><td><b>${r.scores[1]}</b></td></tr></table>`;
+    }
+    if (v.phase === 'gameOver') {
+      const g = v.gameOver;
+      const us = g.winner === teamOf(app.seat);
+      html += `<h3>${us ? '🎉 You win!' : 'You lose.'} ${esc(teamLabel(v, g.winner))} reach ${v.settings.target}${g.bidderOut ? ' (bidders out!)' : ''}.</h3>`;
+      html += `<p>Each winner collects <b>$${g.perPlayer.toFixed(2)}</b> from an opponent: $1.50 base${g.bonus ? ` + $${g.bonus.toFixed(2)} big-bid bonus` : ''}${g.baits ? ` + $${g.baits.toFixed(2)} for setting them bait ${g.baits}×` : ''}.</p>`;
+      html += `<div class="actions">${app.mode !== 'client' ? '<button class="btn primary" data-newgame>New game</button>' : '<span class="muted">Waiting for the host to start a new game…</span>'}</div>`;
+    } else {
+      const ready = v.ready.includes(app.seat);
+      html += `<div class="actions"><span class="muted">${ready ? `Waiting for ${4 - v.ready.length} player(s)…` : ''}</span><button class="btn primary" data-ready ${ready ? 'disabled' : ''}>Next hand</button></div>`;
+    }
+    html += '</div>';
+  }
+  o.classList.toggle('hidden', !html);
+  if (html !== o.dataset.html) { o.innerHTML = html; o.dataset.html = html; }
+}
+
+// ====================================================================== events
+function initEvents() {
+  $('#hand').addEventListener('click', onHandClick);
+  $('#actionBar').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.hasAttribute('data-pass')) send({ type: 'pass' });
+    else if (b.dataset.bid) send({ type: 'bid', amount: Number(b.dataset.bid) });
+    else if (b.hasAttribute('data-custom')) send({ type: 'bid', amount: Number($('#customBid').value) });
+    else if (b.dataset.trump) send({ type: 'trump', suit: Number(b.dataset.trump) });
+  });
+  $('#overlay').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.hasAttribute('data-ready')) send({ type: 'ready' });
+    if (b.hasAttribute('data-newgame')) { app.host.start(); }
+  });
+  $('#lobby').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.sit !== undefined) {
+      const to = Number(b.dataset.sit);
+      if (app.mode === 'host') hostSit(to);
+      else app.net.send({ t: 'sit', seat: to });
+    }
+    if (b.dataset.bot !== undefined) app.host.addBot(Number(b.dataset.bot));
+    if (b.dataset.unbot !== undefined) app.host.setSeat(Number(b.dataset.unbot), { type: 'open', name: '', token: null, connected: false });
+  });
+  $('#fillBots').onclick = () => app.host.fillBots();
+  $('#startGame').onclick = () => { const r = app.host.start(); if (!r.ok) showLobbyMsg(r.error); };
+  $('#leaveLobby').onclick = leave;
+  $('#copyLink').onclick = async () => {
+    try { await navigator.clipboard.writeText($('#shareLink').value); toast('Invite link copied!'); } catch { $('#shareLink').select(); }
+  };
+  $$('[data-media]').forEach((b) => (b.onclick = () => toggleMedia(b.dataset.media)));
+  $$('[data-open]').forEach((b) => (b.onclick = () => { $('#menuDlg').close(); $('#' + b.dataset.open).showModal(); }));
+  $('#menuBtn').onclick = () => $('#menuDlg').showModal();
+  $('#quitBtn').onclick = () => { if (confirm('Leave this game?')) leave(); };
+  $('#newGameBtn').onclick = () => { if (confirm('Restart the game? Scores reset.')) { app.host.start(); $('#menuDlg').close(); } };
+  $('#lastTrickBtn').onclick = () => {
+    const lt = app.view?.lastTrick;
+    $('#menuDlg').close();
+    if (!lt) { toast('No trick played yet.'); return; }
+    toast(`Last trick → ${seatName(app.view, lt.winner)} (${lt.points} pts): ${lt.cards.map((t) => `${seatName(app.view, t.seat)} ${RANKS[rankOf(t.card)]}${SUIT_SYMBOLS[suitOf(t.card)]}`).join(', ')}`, 7000);
+  };
+  $('#helperToggle').onclick = () => $('#side').classList.toggle('open');
+  $('#sideClose').onclick = () => $('#side').classList.remove('open');
+  $$('.tab').forEach((t) => (t.onclick = () => {
+    $$('.tab').forEach((x) => x.classList.toggle('active', x === t));
+    $$('.tabpane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== t.dataset.tab));
+  }));
+  $('#prefSuggest').checked = app.prefs.suggest;
+  $('#prefMeld').checked = app.prefs.meld;
+  $('#prefSuggest').onchange = (e) => { app.prefs.suggest = e.target.checked; store.set('suggest', app.prefs.suggest); render(); };
+  $('#prefMeld').onchange = (e) => { app.prefs.meld = e.target.checked; store.set('meld', app.prefs.meld); render(); };
+  $('#chatForm').onsubmit = (e) => {
+    e.preventDefault();
+    const text = $('#chatInput').value.trim();
+    if (!text) return;
+    $('#chatInput').value = '';
+    if (app.mode === 'client') app.net.send({ t: 'chat', text });
+    else if (app.mode === 'host') addChat({ seat: app.seat, name: app.host.s.seats[app.seat].name, text });
+    else addChat({ seat: app.seat, name: 'You', text });
+  };
+  if (matchMedia('(min-width: 1001px)').matches) $('#side').classList.add('open');
+}
+
+function hostSit(to) {
+  const g = app.host;
+  if (g.s.seats[to].type === 'human') return;
+  const from = app.seat;
+  g.s.seats[to] = { ...g.s.seats[from] };
+  g.s.seats[from] = { type: 'open', name: '', token: null, connected: false };
+  app.roster[to] = app.roster[from]; app.roster[from] = null;
+  app.seat = to;
+  hostChanged();
+}
+
+function leave() {
+  try { app.host?.stop(); } catch { /* */ }
+  try { app.media?.stopAll(); } catch { /* */ }
+  try { app.net?.close(); } catch { /* */ }
+  const url = new URL(location.href); url.searchParams.delete('room'); history.replaceState(null, '', url);
+  location.reload();
+}
+
+// expose for debugging / automated tests
+window.__pinochle = app;
+
+initHome();
+initEvents();
+renderMediaButtons();
+// Auto-join if opened with an invite link and a saved name.
+if (new URLSearchParams(location.search).get('room') && store.get('name', '')) {
+  $('#homeMsg').style.color = '#1e7a4f';
+  $('#homeMsg').textContent = 'Invite link detected — press Join game.';
+}

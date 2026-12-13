@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f3d2a">
+<title>Clabyosh Pinochle</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♠</text></svg>">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- ============================== HOME ============================== -->
+<section id="home" class="screen">
+  <div class="home-card">
+    <div class="logo"><span>♠</span><span class="red">♥</span><span>♣</span><span class="red">♦</span></div>
+    <h1>Clabyosh Pinochle</h1>
+    <p class="tag">Four-handed partnership pinochle — the family way. Bid once around, dealer bids last.</p>
+    <label class="field">Your name
+      <input id="nameInput" maxlength="16" placeholder="e.g. Gramps" autocomplete="nickname">
+    </label>
+    <div class="home-actions">
+      <button id="soloBtn" class="btn primary big">Play solo<small>You + 3 computer players</small></button>
+      <button id="hostBtn" class="btn big">Host an online game<small>Invite friends with a link</small></button>
+      <div class="join-row">
+        <input id="codeInput" maxlength="5" placeholder="CODE" autocapitalize="characters" autocomplete="off">
+        <button id="joinBtn" class="btn big">Join game</button>
+      </div>
+    </div>
+    <button class="linklike" data-open="rulesDlg">How to play &amp; house rules</button>
+    <p id="homeMsg" class="msg"></p>
+  </div>
+</section>
+
+<!-- ============================== LOBBY ============================== -->
+<section id="lobby" class="screen hidden">
+  <div class="lobby-card">
+    <div class="lobby-head">
+      <div>
+        <h2>Game room <span id="roomCode" class="code"></span></h2>
+        <p class="muted">Partners sit across from each other: <b class="t0">South &amp; North</b> vs <b class="t1">West &amp; East</b>.</p>
+      </div>
+      <div class="share">
+        <input id="shareLink" readonly>
+        <button id="copyLink" class="btn small">Copy invite link</button>
+      </div>
+    </div>
+    <div class="lobby-table">
+      <div class="lseat" data-seat="2"></div>
+      <div class="lseat" data-seat="1"></div>
+      <div class="lfelt">♠ ♥ ♣ ♦</div>
+      <div class="lseat" data-seat="3"></div>
+      <div class="lseat" data-seat="0"></div>
+    </div>
+    <div class="media-row">
+      <span class="muted">Optional:</span>
+      <button class="btn small media-cam" data-media="cam">📷 Camera off</button>
+      <button class="btn small media-mic" data-media="mic">🎤 Mic off</button>
+    </div>
+    <div class="lobby-actions">
+      <button id="leaveLobby" class="btn">Leave</button>
+      <button id="fillBots" class="btn host-only">Fill empty seats with computers</button>
+      <button id="startGame" class="btn primary host-only">Start game</button>
+      <span id="lobbyWait" class="muted client-only">Waiting for the host to start…</span>
+    </div>
+    <p id="lobbyMsg" class="msg"></p>
+  </div>
+</section>
+
+<!-- ============================== GAME ============================== -->
+<section id="game" class="screen hidden">
+  <header class="topbar">
+    <button id="menuBtn" class="iconbtn" title="Menu">☰</button>
+    <div id="scoreBox" class="scorebox"></div>
+    <div id="roundInfo" class="roundinfo"></div>
+    <div class="top-media">
+      <button class="iconbtn media-cam" data-media="cam" title="Camera">📷</button>
+      <button class="iconbtn media-mic" data-media="mic" title="Microphone">🎤</button>
+      <button id="helperToggle" class="iconbtn" title="Helper panel">💡</button>
+    </div>
+  </header>
+  <div class="game-body">
+    <main class="table">
+      <div class="felt">
+        <div class="plate" data-rel="2"></div>
+        <div class="plate" data-rel="1"></div>
+        <div class="plate" data-rel="3"></div>
+        <div class="trick" id="trick">
+          <div class="tslot" data-rel="2"></div>
+          <div class="tslot" data-rel="1"></div>
+          <div class="tslot" data-rel="3"></div>
+          <div class="tslot" data-rel="0"></div>
+          <div id="centerMsg" class="center-msg"></div>
+        </div>
+        <div class="plate" data-rel="0"></div>
+      </div>
+      <div id="actionBar" class="actionbar"></div>
+      <div id="hand" class="hand"></div>
+    </main>
+    <aside id="side" class="side">
+      <div class="tabs">
+        <button class="tab active" data-tab="helper">Helper</button>
+        <button class="tab" data-tab="scores">Scores</button>
+        <button class="tab" data-tab="chat">Table talk</button>
+        <button class="iconbtn side-close" id="sideClose">✕</button>
+      </div>
+      <div class="tabpane" data-pane="helper">
+        <div class="toggles">
+          <label class="switch"><input type="checkbox" id="prefSuggest"><span></span>Show bid suggestions</label>
+          <label class="switch"><input type="checkbox" id="prefMeld"><span></span>Show &amp; highlight my meld</label>
+        </div>
+        <div id="helperBody"></div>
+        <details class="cheat">
+          <summary>Bidding conventions cheat sheet</summary>
+          <table>
+            <tr><th>Bid</th><th>Type</th><th>Meaning (first two bidders only)</th></tr>
+            <tr><td>150</td><td>partner</td><td>Opener: 80–100 of meld + aces for partner</td></tr>
+            <tr><td>160</td><td>partner</td><td>120–140 for partner</td></tr>
+            <tr><td>170</td><td>selfish</td><td>Playable hand, little for partner. From dealer's partner after a pass: a saving bid</td></tr>
+            <tr><td>180</td><td>partner</td><td>160–180 for partner</td></tr>
+            <tr><td>190</td><td>selfish</td><td>Good trump hand, under 60 for partner</td></tr>
+            <tr><td>200</td><td>partner</td><td>200–220 for partner</td></tr>
+            <tr><td>210</td><td>option</td><td>Strong suit AND 60+ for partner</td></tr>
+            <tr><td>220</td><td>partner</td><td>Aces around</td></tr>
+            <tr><td>230</td><td>selfish</td><td>Very strong trump hand, under 60 for partner</td></tr>
+            <tr><td>240</td><td>partner</td><td>Big meld (180–240)</td></tr>
+            <tr><td>250</td><td>option</td><td>Aces around + strong suit</td></tr>
+            <tr><td>260</td><td>partner</td><td>~260 meld (round house)</td></tr>
+            <tr><td>270</td><td>option</td><td>You hold a pack</td></tr>
+            <tr><td>350</td><td>selfish</td><td>Bonus money</td></tr>
+          </table>
+          <p class="muted">Contributable points = meld (marriages count 20 before trump) + 20 per ace. Under 80 → pass unless you have a strong suit (5+ cards with an ace). If the bid is already past your signal, jump 20 over it (aces around → 250).</p>
+        </details>
+      </div>
+      <div class="tabpane hidden" data-pane="scores"><div id="scoresBody"></div></div>
+      <div class="tabpane hidden" data-pane="chat">
+        <div id="chatLog" class="chatlog"></div>
+        <form id="chatForm" class="chatform"><input id="chatInput" maxlength="200" placeholder="Say something…" autocomplete="off"><button class="btn small">Send</button></form>
+      </div>
+    </aside>
+  </div>
+  <div id="overlay" class="overlay hidden"></div>
+</section>
+
+<div id="toast" class="toast"></div>
+
+<dialog id="menuDlg">
+  <h3>Menu</h3>
+  <div class="menu-list">
+    <button class="btn" data-open="rulesDlg">How to play &amp; house rules</button>
+    <button class="btn" id="lastTrickBtn">Show last trick</button>
+    <button class="btn host-only" id="newGameBtn">Restart game (new deal, scores reset)</button>
+    <button class="btn danger" id="quitBtn">Leave game</button>
+  </div>
+  <form method="dialog"><button class="btn">Close</button></form>
+</dialog>
+
+<dialog id="rulesDlg" class="rules">
+  <h3>Clabyosh Pinochle — house rules</h3>
+  <h4>Deck &amp; deal</h4>
+  <p>48 cards: A, 10, K, Q, J, 9 — two of each in every suit. Four players in two partnerships (partners sit across). Dealt three at a time, 12 cards each.</p>
+  <h4>Bidding — once around</h4>
+  <ul>
+    <li>Left of dealer bids first, then the dealer's partner, then right of dealer, then the dealer last. Each player gets <b>one</b> chance.</li>
+    <li>Bids start at 150 and go up by 10. Each bid must beat the current bid.</li>
+    <li>If everyone passes, the dealer must take it for 170.</li>
+    <li>The dealer's partner may only open 150/160 with a real opener (80+ meld + aces); otherwise bid 170 to save.</li>
+    <li>The first two bidders use the conventions (see the cheat sheet in the Helper panel) to tell their partners what they hold.</li>
+  </ul>
+  <h4>Trump &amp; meld</h4>
+  <p>The bid winner names trump; everyone shows meld.</p>
+  <table>
+    <tr><th colspan="2">Category A</th><th colspan="2">Category B</th><th colspan="2">Category C</th></tr>
+    <tr><td>Pack (A-10-K-Q-J of trump)</td><td>150</td><td>Pinochle (Q♠ + J♦)</td><td>40</td><td>Aces around</td><td>100</td></tr>
+    <tr><td>Round house (K+Q every suit)</td><td>240</td><td>Double pinochle</td><td>140</td><td>Kings around</td><td>80</td></tr>
+    <tr><td>Royal marriage (K+Q trump)</td><td>40</td><td></td><td></td><td>Queens around</td><td>60</td></tr>
+    <tr><td>Marriage (K+Q)</td><td>20</td><td></td><td></td><td>Jacks around</td><td>40</td></tr>
+    <tr><td></td><td></td><td></td><td></td><td>Deece (9 of trump)</td><td>10 each</td></tr>
+  </table>
+  <p class="muted">A card can be used in melds of different categories, but not twice in the same category. Partners can't combine cards.</p>
+  <h4>Play</h4>
+  <ul>
+    <li>The bid winner leads. Card order: A, 10, K, Q, J, 9. Identical cards: the first played wins.</li>
+    <li><b>Follow suit.</b> <b>You must play a card that wins the trick if you can.</b></li>
+    <li>Out of the led suit? You <b>must trump</b> (over-trumping if you can) — even if your trump will lose.</li>
+    <li>Otherwise, play anything.</li>
+  </ul>
+  <h4>Scoring</h4>
+  <ul>
+    <li>Counters: A 11, 10 = 10, K 4, Q 3, J 2, 9 = 0. Last trick (shtuch) +10. 250 in the cards.</li>
+    <li>Bidding team scores meld + cards if that reaches the bid; otherwise they go <b>bait</b> and score 0.</li>
+    <li>Defenders always score their meld + cards.</li>
+    <li>First team to 1000 wins. The bidding team counts first ("bidders out").</li>
+    <li>Money: $1.50 each to the winners, +$0.50 for a made 350 (+$0.50 per 50 above), +$1.00 for each time they set their opponents bait.</li>
+  </ul>
+  <form method="dialog"><button class="btn primary">Got it</button></form>
+</dialog>
+
+<script src="vendor/peerjs.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

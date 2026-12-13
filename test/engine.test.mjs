@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { makeCard as M, SPADES as S, HEARTS as H, CLUBS as C, DIAMONDS as D, R9, RJ, RQ, RK, R10, RA } from '../js/cards.js';
+import { calcMeld, contribution } from '../js/meld.js';
+import { legalCards, trickWinnerIndex, scoreRound, checkWinner, bidBonus } from '../js/rules.js';
+import { suggestBid } from '../js/advisor.js';
+import { GameHost } from '../js/game.js';
+
+const keys = (m) => m.melds.map((x) => x.key).sort();
+
+test('meld: pack in trump + pinochle + aces', () => {
+  const hand = [M(H,RA),M(H,R10),M(H,RK),M(H,RQ),M(H,RJ),M(S,RQ),M(D,RJ),M(S,RA),M(C,RA),M(D,RA),M(H,R9),M(C,R9)];
+  const m = calcMeld(hand, H);
+  assert.deepEqual(keys(m), ['aces','deece','pack','pinochle']);
+  assert.equal(m.total, 150+40+100+10);
+  // same hand, spades trump: hearts K/Q are a plain marriage, no pack
+  assert.equal(calcMeld(hand, S).total, 20+40+100);
+});
+test('meld: round house, double pinochle, queens', () => {
+  const hand = [M(S,RK),M(S,RQ),M(H,RK),M(H,RQ),M(C,RK),M(C,RQ),M(D,RK),M(D,RQ),M(S,RQ,1),M(D,RJ),M(D,RJ,1),M(C,R9)];
+  const m = calcMeld(hand, C);
+  // round house 240, double pinochle 140, kings 80, queens 60, deece 10
+  assert.equal(m.total, 240+140+80+60+10);
+});
+test('meld: two marriages in a suit', () => {
+  const hand = [M(S,RK),M(S,RK,1),M(S,RQ),M(S,RQ,1),M(H,R9),M(H,R9,1),M(C,R9),M(C,R9,1),M(D,R9),M(D,R9,1),M(H,RJ),M(C,RJ)];
+  assert.equal(calcMeld(hand, S).total, 80);
+  assert.equal(calcMeld(hand, null).total, 40);
+  assert.equal(calcMeld(hand, H).total, 40+20);
+});
+test('contribution counts aces at 20', () => {
+  const hand = [M(S,RQ),M(D,RJ),M(H,RK),M(H,RQ),M(S,RA),M(C,RA),M(D,RA),M(S,R9),M(S,R9,1),M(C,R9),M(C,RJ),M(H,R9)];
+  assert.equal(contribution(hand).value, 40+20+60);
+});
+test('legal: must beat the jack following suit (doc example)', () => {
+  const hand = [M(H,R9),M(H,R10),M(H,RJ),M(H,RQ),M(S,RA),M(S,RK),M(S,R9)];
+  const legal = legalCards(hand, [{seat:0, card:M(H,RJ,1)}], S).sort();
+  assert.deepEqual(legal, [M(H,R10),M(H,RQ)].sort());
+});
+test('legal: must trump when void even if it loses', () => {
+  const hand = [M(S,RA),M(D,R9)];
+  const trick = [{seat:0,card:M(C,RA)},{seat:1,card:M(C,RK)},{seat:2,card:M(S,RA,1)}];
+  assert.deepEqual(legalCards(hand, trick, S), [M(S,RA)]);
+  assert.equal(trickWinnerIndex([...trick,{seat:3,card:M(S,RA)}], S), 2);
+});
+test('legal: already trumped -> any of led suit', () => {
+  const hand = [M(C,R9),M(C,RA,1)];
+  const trick = [{seat:0,card:M(C,R10)},{seat:1,card:M(S,R9)}];
+  assert.deepEqual(legalCards(hand, trick, S).sort(), hand.slice().sort());
+});
+test('scoring and bidders out', () => {
+  assert.deepEqual(scoreRound({bidTeam:0,bid:250,meld:[100,40],cardPts:[140,110]}), {made:false,gained:[0,150]});
+  assert.equal(checkWinner([1010,1100],0), 0);
+  assert.equal(checkWinner([990,1100],0), 1);
+  assert.equal(bidBonus(350), 0.5); assert.equal(bidBonus(400), 1.0); assert.equal(bidBonus(340), 0);
+});
+test('advisor: aces around opens 220 from first seat', () => {
+  const hand = [M(S,RA),M(H,RA),M(C,RA),M(D,RA),M(S,R9),M(H,R9),M(C,R9),M(D,R9),M(S,RJ),M(H,RJ),M(C,R10),M(D,R10)];
+  const s = suggestBid(hand, 1, 0, []);
+  assert.equal(s.amount, 220);
+});
+test('full bot game completes with legal play', async () => {
+  let rng = 12345; const rand = () => ((rng = (rng * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const done = new Promise((resolve) => {
+    const g = new GameHost({ rng: rand, delays: { bot: 0, trick: 0 }, onChange: (h) => { if (h.s.phase === 'gameOver') resolve(h); } });
+    g.fillBots(); g.start();
+  });
+  const g = await done;
+  assert.ok(Math.max(...g.s.scores) >= 1000);
+  assert.ok(g.s.history.length > 2);
+});
