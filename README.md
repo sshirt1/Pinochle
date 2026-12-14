@@ -1,5 +1,10 @@
 # Clabyosh Pinochle
 
+> **This game has moved.** It now lives in the [`pinochle/` folder of James Games](https://github.com/sshirt1/james-games/tree/main/pinochle)
+> and is played at **https://sshirt1.github.io/james-games/pinochle/**. Make changes there.
+> This repository's site now just forwards to the new address (invite codes included).
+> The files below are the last copy before the move.
+
 Four-handed partnership pinochle, played the family way (Lawndale "clabyosh" rules):
 the auction goes around **once**, the dealer bids last, and if everyone passes the dealer
 is stuck at 170.
